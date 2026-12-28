@@ -1,0 +1,62 @@
+# c69-reader
+
+KOReader on the Onyx Boox C69HD under mainline Linux and Alpine. It uses
+Alpine's unmodified `koreader` package and adds what that lacks for this device:
+
+| File | Does |
+| --- | --- |
+| `bin/c69-reader` | Launcher. The dashboard runs it and takes the screen back when it exits. |
+| `share/launch.lua` | Hands KOReader our device module, so nothing in the package is patched. |
+| `share/c69/framebuffer.lua` | Draws through `c69-epdd` (protocol: `c69_epd.h`, version 1). |
+| `share/c69/evdev.lua` | Reads keys and touch. Finds devices by what they can do, not by number. |
+| `share/c69/buttons.lua` | Makes all of KOReader usable with three keys. |
+| `share/c69/powerd.lua` | Battery level, from the voltage: the kernel has no fuel gauge yet. |
+
+## Install
+
+Alpine 3.25 has KOReader 2026.07.2 for aarch64 in its community repository.
+Enable that in `/etc/apk/repositories`, then, as root on the device:
+
+    ./install.sh
+    c69-reader                    # book list
+    c69-reader /root/Books/x.epub # one book
+
+`c69-epdd` (from c69-ui) must be running. Settings: `/etc/c69-reader.conf`.
+On SIGTERM the reader saves the reading position and exits. Books, by default, are in `/root/Books`; KOReader's own data is in
+`/root/.config/koreader`.
+
+## Keys
+
+| Key | In a book | Everywhere else |
+| --- | --- | --- |
+| Page up / down | turn the page | previous / next item |
+| ... held | keeps turning, if the kernel repeats keys | previous / next page of a list; up / down on the keyboard |
+| Centre | menu | select |
+| ... held | font and layout panel | back; in the book list: exit |
+| Both page keys | | menu |
+| Power | sleep / wake | sleep / wake |
+| ... held 3 s | power off | power off |
+
+If a touch panel shows up, KOReader's normal touch interface is used instead
+and the keys do page up, page down and back.
+
+## Tests
+
+`tests/run.py` runs the real KOReader against a stand-in for `c69-epdd`, with
+simulated keys and touch. It needs python3 with numpy and Pillow, and KOReader's
+Linux release from GitHub unpacked somewhere:
+
+    KOREADER_DIR=.../lib/koreader tests/run.py --shots /tmp/shots
+    KOREADER_DIR=.../lib/koreader tests/run.py --runner "qemu-aarch64 -L /usr/aarch64-linux-gnu"
+
+Add `--epdd .../c69-ui/sim-x86_64/c69-epdd` for the real display service in its
+simulator mode, and `--dashboard .../c69-dashboard` to also go from the real
+dashboard into the reader and back.
+
+## Not verified
+
+Nothing here has run on a C69 yet, nor with Alpine's own (musl) build of
+KOReader. Tested with upstream's v2026.07.1 for x86-64 and ARM64 (emulated),
+which is the same commit as 2026.07.2.
+
+License: AGPL-3.0-or-later, as KOReader.

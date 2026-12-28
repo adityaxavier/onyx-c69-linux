@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * UNTESTED. Touch for the C69: add to dts/qcs2290-onyx-c69.dts and build with
+ * CONFIG_TOUCHSCREEN_EDT_FT5X06=y (see touch.fragment).
+ *
+ * From docs/HARDWARE.md of the port: address 0x08, irq 80, reset 71,
+ * vcc-ctrl 41, coordinates 1072x1448. Assumed here, to be checked against the
+ * device's own dtbo first: reset is active low, vcc-ctrl is active high, and
+ * the controller (id 0x5436) reports touches the way its FT5x06 relatives do.
+ * If this unit has another controller, only this file changes: the dashboard
+ * reads the coordinate range from the driver.
+ */
+/ {
+	touch_vcc: regulator-touch-vcc {
+		compatible = "regulator-fixed";
+		regulator-name = "touch-vcc";
+		regulator-min-microvolt = <3000000>;
+		regulator-max-microvolt = <3000000>;
+		gpio = <&tlmm 41 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+};
+
+&i2c2 {
+	touchscreen@8 {
+		compatible = "focaltech,ft5452";
+		reg = <0x08>;
+		interrupts-extended = <&tlmm 80 IRQ_TYPE_EDGE_FALLING>;
+		reset-gpios = <&tlmm 71 GPIO_ACTIVE_LOW>;
+		vcc-supply = <&touch_vcc>;
+		touchscreen-size-x = <1072>;
+		touchscreen-size-y = <1448>;
+		pinctrl-0 = <&touch_default>;
+		pinctrl-names = "default";
+	};
+};
+
+&tlmm {
+	touch_default: touch-default-state {
+		int-pins {
+			pins = "gpio80";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+
+		reset-pins {
+			pins = "gpio71";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+};

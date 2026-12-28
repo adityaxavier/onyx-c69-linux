@@ -1,0 +1,8 @@
+#!/sbin/openrc-run
+description="Owns the E-Ink panel and shows the app in front"
+supervisor=supervise-daemon
+command=/usr/local/bin/c69-epdd
+respawn_delay=2
+respawn_max=10
+respawn_period=60
+error_log=/var/log/c69-epdd.log

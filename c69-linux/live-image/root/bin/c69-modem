@@ -1,0 +1,39 @@
+#!/bin/sh
+# Starts the processor that runs Wi-Fi, with firmware read from the reader itself.
+for p in /sys/class/block/mmcblk0p*; do
+    name=$(sed -n 's/^PARTNAME=//p' "$p/uevent" 2>/dev/null)
+    [ -n "$name" ] && ln -sf "/dev/${p##*/}" "/dev/disk/by-partlabel/$name"
+done
+L=/dev/disk/by-partlabel
+[ -e $L/modem_a ] || { echo "no modem_a partition"; exit 1; }
+for part in $L/modem_a $L/onyxconfig $L/modemst1 $L/modemst2 $L/fsg $L/fsc; do
+    [ "$(blockdev --getro $part)" = 1 ] || { echo "$part is writable, not starting"; exit 1; }
+done
+mount -t vfat -o ro $L/modem_a /mnt/modem || exit 1
+FW=/lib/firmware
+mkdir -p $FW/qcom/qcm2290 $FW/ath10k/WCN3990/hw1.0/qcm2290
+for f in /mnt/modem/image/modem.*; do ln -sf "$f" $FW/qcom/qcm2290/; done
+for f in wlanmdsp.mbn bdwlan.bin; do
+    [ -e /mnt/modem/image/$f ] || echo "missing $f"
+    ln -sf /mnt/modem/image/$f $FW/qcom/qcm2290/$f
+done
+ln -sf /mnt/modem/image/bdwlan.bin $FW/ath10k/WCN3990/hw1.0/board.bin
+
+rmtfs -r -P > /run/rmtfs.log 2>&1 &
+tqftpserv > /run/tqftpserv.log 2>&1 &
+sleep 1
+R=/sys/class/remoteproc/remoteproc0/state
+[ "$(cat $R)" = running ] && { echo stop > $R; sleep 1; }
+echo start > $R
+echo "modem processor: $(cat $R)"
+
+n=0
+while [ ! -d /sys/class/net/wlan0 ] && [ $n -lt 60 ]; do sleep 0.5; n=$((n + 1)); done
+[ -d /sys/class/net/wlan0 ] || { echo "wlan0 did not appear"; exit 1; }
+# Use the reader's own MAC address. It is never printed.
+if mount -t ext4 -o ro,noload $L/onyxconfig /mnt/cfg 2>/dev/null; then
+    mac=$(tr -d '\r\n ' < /mnt/cfg/mac_address)
+    umount /mnt/cfg
+    echo "$mac" | grep -Eq '^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$' && ip link set wlan0 address "$mac" && echo "factory MAC set"
+fi
+ip link set wlan0 up && echo "wlan0 is up"

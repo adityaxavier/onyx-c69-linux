@@ -1,0 +1,29 @@
+#!/bin/sh
+val() { cat "$1" 2>/dev/null || echo "not found"; }
+up=$(cut -d. -f1 /proc/uptime)
+ro_bad=0
+for d in /dev/mmcblk*; do
+    [ -b "$d" ] && [ "$(blockdev --getro "$d")" != 1 ] && ro_bad=$((ro_bad + 1))
+done
+echo "C69HD live test 2, kernel $(uname -r), up $up s, restarts in $(( $(cat /run/deadline) - up )) s"
+echo
+echo "Writable storage:  $ro_bad   (should be 0)"
+echo "SSH key:           $([ -s /root/.ssh/authorized_keys ] && echo added || echo 'not added yet')"
+echo "Wi-Fi chip:        $([ -d /sys/class/net/wlan0 ] && echo ready || echo 'not ready') (modem $(val /sys/class/remoteproc/remoteproc0/state))"
+echo "Wi-Fi connected:   $([ "$(cat /sys/class/net/wlan0/carrier 2>/dev/null)" = 1 ] && echo yes || echo no)"
+C=/sys/class/power_supply/onyx-c69-charger
+echo "Battery:           $(val $C/voltage_now) uV, $(val $C/status)"
+echo "Last drawing:      $(val /run/draw.log | tail -n 1)"
+if [ -b /dev/mmcblk1 ]; then
+    echo "SD card:           $(( $(cat /sys/block/mmcblk1/size) / 2048 )) MiB"
+    for p in /dev/mmcblk1p*; do
+        [ -b "$p" ] && echo "  ${p##*/}: $(blkid "$p" | sed -n 's/.* TYPE="\([^"]*\)".*/\1/p')"
+    done
+else
+    echo "SD card:           none"
+fi
+for l in modem rmtfs tqftpserv dropbear; do
+    echo; echo "--- $l log"; tail -n 25 /run/$l.log 2>/dev/null
+done
+echo; echo "--- kernel log"
+dmesg

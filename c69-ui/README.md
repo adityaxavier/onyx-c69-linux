@@ -1,0 +1,76 @@
+# c69-ui
+
+Dashboard and shared display layer for Linux on the Onyx Boox C69HD, on top of
+[AkzXrated/onyx-c69-linux](https://github.com/AkzXrated/onyx-c69-linux).
+
+**Not yet run on a real C69.** The scan data matches the port's own
+hardware-verified code word for word, and the rest passes on a simulated panel,
+natively and as the ARM build under emulation.
+
+![Screens](docs/screens.png)
+
+| Part | What it does |
+| --- | --- |
+| `c69-epdd` | The only program that touches the panel. Apps draw 8-bit grey into shared memory and ask for a refresh; the app that connected last is on screen, and the one below returns when it exits. |
+| `c69-dashboard` | Home, Wi-Fi (join, forget, password entry), storage and SD card, battery, settings, power. |
+| `libc69epd.so`, `include/c69_epd.h` | For other apps. The header describes the protocol. |
+| `c69-epdctl` | `clear`, `pattern` and `show FILE.pgm`, for testing the panel alone. |
+
+## Buttons
+
+Page up and page down move, the centre button opens, holding it goes back, and
+power opens the power menu. On the keyboard, holding a page button moves up or
+down a row. Touch works too as soon as the kernel has a driver for it;
+`kernel/touch.dtsi` is an untested start.
+
+## Install
+
+Copy `c69-ui-arm64.tar.gz` to the device, unpack it and run `./install.sh` as
+root. It needs the port's v28 kernel or newer. It replaces the port's
+`eink_dashboard` status card and adds two lines to `wpa_supplicant.conf`, both
+with backups. `./install.sh --remove` puts the status card back.
+
+For a careful first run, start only the display and look at one picture:
+
+    /usr/local/bin/c69-epdd &
+    c69-epdctl pattern
+
+It should show a frame along all four edges, an L at the top left and a grey
+ramp. The daemon refuses to switch the panel on if the display mode is not the
+one the port uses.
+
+## Build
+
+LVGL v9.6.1 next to this folder, then:
+
+    make LVGL=../lvgl                 # native, for the simulator
+    make check LVGL=../lvgl           # tests
+    pip install ziglang==0.13.0
+    make LVGL=../lvgl O=build-arm64 CFLAGS=-O2 LDFLAGS='-s -Wl,--gc-sections' \
+         CC='python3 -m ziglang cc -target aarch64-linux-musl' \
+         AR='python3 -m ziglang ar'
+
+The programs are static, so they do not depend on Alpine packages.
+
+## Simulator
+
+    export C69_EPD_SOCK=/tmp/c69/display.sock C69_EPD_SIM_OUT=/tmp/c69/panel.pgm
+    build/c69-epdd --sim
+
+`panel.pgm` is what the glass shows, rewritten after every refresh, at about
+the real speed. `C69_EPD_SIM_FAST=1` removes the waiting.
+`tests/harness.py` adds a made-up device, Wi-Fi and buttons for the dashboard.
+
+## Known limits
+
+- Black and white only; greys are dithered. Real greyscale needs the panel's
+  waveform and would change only `epdd/`.
+- Battery percentage is estimated from voltage, because the port has no fuel
+  gauge driver.
+- No company (EAP) or hidden Wi-Fi networks.
+- The time zone is a fixed offset, without automatic summer time.
+
+## Licence
+
+GPL-2.0-only; the panel timing comes from the port, which is GPL-2.0. LVGL is
+MIT. The Inter and Font Awesome fonts are under the SIL Open Font License 1.1.

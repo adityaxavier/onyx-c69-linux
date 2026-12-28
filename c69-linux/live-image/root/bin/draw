@@ -1,0 +1,9 @@
+#!/bin/sh
+# Draws one status page on the e-ink screen. The kernel driver switches the
+# panel's high voltage off when the program ends, or after 5 seconds.
+echo "The screen will flash black, then white, then show a page."
+eink_dashboard > /run/draw.log 2>&1
+rc=$?
+[ $rc = 0 ] || echo "failed with code $rc" >> /run/draw.log
+cat /run/draw.log
+cat /dev/tps6518x

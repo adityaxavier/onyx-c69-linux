@@ -25,6 +25,17 @@ Standalone **mainline Linux `v6.19.14`** + **Alpine Linux `3.25.1` `aarch64`** r
 | **Direct `mainline → fastboot`** | **Verified live** | `pon@800` (`qcom,pm8998-pon`, `mode-bootloader=<0x2>`) + [scripts/rb_bl.c](scripts/rb_bl.c) drops straight into `fastboot` in ~12 s |
 | **11.7 h Overnight Soak (`v25`)** | **Verified live** | `42,096 s` uptime, 0 errors, `68 MiB` used; wall-power idle **`chg_temp=49.4 °C`**, **`die_temp=34.3 °C`** (`32.9–35.1 °C` SoC); unplugged **`-19 mV` over 3.5 h** (`die_temp=33.2–33.8 °C`) |
 
+## Additions in This Copy
+
+| Folder | Contents | State |
+| --- | --- | --- |
+| [c69-linux/](c69-linux) | `c69_check.py` (read-only hardware comparison), and scripts that build images for `fastboot boot`, which run from memory only | `test-image` has booted on a second C69HD. `live-image` (Wi-Fi, SSH, first drawing) is still in progress |
+| [c69-ui/](c69-ui) | E-ink display service and dashboard | Simulator only, not yet run on a C69 |
+| [c69-reader/](c69-reader) | KOReader on the C69 | Simulator only, not yet run on a C69 |
+
+Built images and install archives are not stored in git; build them with the scripts in each folder.
+**`VCOM` differs per panel:** the second unit reads `155`, not the `164` used here. Check yours before driving the screen.
+
 ## The Real E-Ink Signal Chain
 
 Unlike older Qualcomm E-readers with a built-in EPDC block, the `C69_M_STAR` uses a **Lattice MachXO3-4300 FPGA** as a DSI-to-parallel E-Ink transceiver:
