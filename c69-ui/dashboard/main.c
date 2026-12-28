@@ -13,6 +13,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "bt.h"
 #include "c69_epd.h"
 #include "input.h"
 #include "lvgl.h"
@@ -22,7 +23,8 @@
 static struct c69_epd *epd;
 static lv_area_t box;
 static int box_used, last_marker, screens, full_next = 1;
-static pid_t reader;
+static pid_t app;
+static enum app app_kind;
 static int sigpipe[2];
 static lv_indev_t *keys, *touch;
 static uint32_t key_code;
@@ -80,22 +82,25 @@ void app_finish_drawing(void)
 	c69_epd_wait(epd, last_marker, 10000);
 }
 
-int app_start_reader(void)
+int app_start(enum app a, const char *path)
 {
+	const char *program = a == APP_BROWSER ? config.browser
+					       : config.reader;
 	sigset_t none;
 
-	if (reader || access(config.reader, X_OK))
+	if (app || access(program, X_OK))
 		return -1;
-	reader = fork();
-	if (reader == 0) {
+	app_kind = a;
+	app = fork();
+	if (app == 0) {
 		prctl(PR_SET_PDEATHSIG, SIGTERM);
 		sigemptyset(&none);
 		sigprocmask(SIG_SETMASK, &none, NULL);
-		execl(config.reader, config.reader, (char *)NULL);
+		execl(program, program, path, (char *)NULL);
 		_exit(127);
 	}
-	if (reader < 0) {
-		reader = 0;
+	if (app < 0) {
+		app = 0;
 		return -1;
 	}
 	return 0;
@@ -161,7 +166,7 @@ static void on_child(int s)
 	errno = e;
 }
 
-static void reap_reader(void)
+static void reap_app(void)
 {
 	char c[16];
 	int st;
@@ -169,9 +174,9 @@ static void reap_reader(void)
 	while (read(sigpipe[0], c, sizeof(c)) > 0)
 		;
 	/* Only ours: sys_run() and popen() wait for their own. */
-	if (reader && waitpid(reader, &st, WNOHANG) == reader) {
-		reader = 0;
-		ui_reader_closed(WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+	if (app && waitpid(app, &st, WNOHANG) == app) {
+		app = 0;
+		ui_app_closed(app_kind, WIFEXITED(st) ? WEXITSTATUS(st) : -1);
 	}
 }
 
@@ -231,7 +236,8 @@ int main(void)
 		p[0] = (struct pollfd){ .fd = c69_epd_fd(epd),
 					.events = POLLIN };
 		p[1] = (struct pollfd){ .fd = sigpipe[0], .events = POLLIN };
-		n = 2 + input_pollfds(p + 2, 18);
+		n = 2 + input_pollfds(p + 2, 17);
+		n += bt_pollfd(p + n);
 		if (poll(p, n, wait) < 0 && errno != EINTR)
 			return 1;
 		if (c69_epd_dispatch(epd) < 0) {
@@ -242,7 +248,9 @@ int main(void)
 			input_discard();
 		had_focus = c69_epd_has_focus(epd);
 		input_process();
+		bt_process();
+		ui_bluetooth();
 		if (p[1].revents)
-			reap_reader();
+			reap_app();
 	}
 }

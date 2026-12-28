@@ -100,11 +100,15 @@ class FakeWpa(threading.Thread):
             if c.split()[0] not in ("STATUS", "SIGNAL_POLL", "SCAN_RESULTS",
                                     "LIST_NETWORKS"):
                 self.log.append(c)
-            self.s.sendto(self.answer(c).encode(), who)
+            try:
+                self.s.sendto(self.answer(c).encode(), who)
+            except ConnectionRefusedError:
+                self.log.append("GONE before the answer to " + c)
 
 
 class Sim:
-    def __init__(self, build, fast=True, sd=True):
+    def __init__(self, build, fast=True, sd=True, mounted=False,
+                 bus="unix:path=/nonexistent"):
         self.build = os.path.abspath(build)
         self.dir = tempfile.mkdtemp(prefix="c69sim")
         self.root = self.dir + "/root"
@@ -116,7 +120,8 @@ class Sim:
         os.mkfifo(self.fifo)
         self.env = dict(os.environ, C69_EPD_SOCK=self.sock,
                         C69_EPD_SIM_OUT=self.panel, C69_SYSROOT=self.root,
-                        C69_INPUT_FIFO=self.fifo)
+                        C69_INPUT_FIFO=self.fifo,
+                        DBUS_SYSTEM_BUS_ADDRESS=bus)
         if fast:
             self.env["C69_EPD_SIM_FAST"] = "1"
         psy = "/sys/class/power_supply/onyx-c69-charger/"
@@ -127,12 +132,15 @@ class Sim:
                      iio + "in_temp_chg_temp_input": 49400,
                      "/etc/os-release": 'PRETTY_NAME="Alpine Linux v3.25"',
                      "/etc/c69/dashboard.conf":
-                         "utc_offset_min=330\nreader=" + self.reader,
+                         "utc_offset_min=330\nreader=" + self.reader +
+                         "\nbrowser=" + self.dir + "/browser",
                      "/proc/device-tree/model": "Onyx Boox C69HD (simulated)",
                      "/proc/uptime": "12345.6 1.0",
                      "/proc/meminfo": "MemTotal: 1740000 kB\n"
                                       "MemAvailable: 1660000 kB",
-                     "/proc/mounts": "/dev/mmcblk0p50 / ext4 rw 0 0",
+                     "/proc/mounts": "/dev/mmcblk0p50 / ext4 rw 0 0" + (
+                         "\n/dev/mmcblk1p1 /mnt/sd vfat rw 0 0" if mounted
+                         else ""),
                      "/sys/block/mmcblk0/device/type": "MMC"}.items():
             write(self.root, p, v)
         if sd:
@@ -140,6 +148,7 @@ class Sim:
             write(self.root, "/sys/block/mmcblk1/mmcblk1p1/size", 62333952)
         self.wpa = FakeWpa(self.root + "/run/wpa_supplicant/wlan0")
         self.wpa.start()
+        write(self.root, "/root/Books/notes.txt", "hello")
         self.epdd = self.dash = None
         self.out = open(self.dir + "/dash.log", "w+")
 

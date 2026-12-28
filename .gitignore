@@ -34,6 +34,10 @@ Image
 vmlinux
 kallsyms.txt
 
+# Compiled programs and simulator builds
+c69-ui/kernel/bin/
+sim-x86_64/
+
 # Keys / certificates
 *.pem
 *.key

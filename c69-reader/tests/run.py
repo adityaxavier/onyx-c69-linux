@@ -8,6 +8,7 @@ with "qemu-aarch64 -L /usr/aarch64-linux-gnu" to test the ARM build.
 """
 import argparse, os, shutil, stat, subprocess, sys, tempfile, time
 import numpy as np
+from PIL import Image
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fake_epdd import *
 
@@ -17,7 +18,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--shots")
 ap.add_argument("--runner")
 ap.add_argument("--epdd", help="real c69-epdd binary, run with --sim")
-ap.add_argument("--dashboard", help="real c69-dashboard binary, for the dashboard scenario; needs --epdd")
+ap.add_argument("--dashboard", help="real c69-dashboard binary, for the shelf scenario; needs --epdd")
 ap.add_argument("scenario", nargs="*")
 opt = ap.parse_args()
 SLOW = 4 if opt.runner else 1
@@ -60,7 +61,7 @@ class App:
     def start_dashboard(self):
         """The dashboard is in charge, and starts the launcher by itself. Key
         events go to both programs, as they do with real input devices."""
-        self.script(self.root + "/reader", f"exec {TOP}/bin/c69-reader >>{self.root}/log 2>&1")
+        self.script(self.root + "/reader", f"exec {TOP}/bin/c69-reader \"$@\" >>{self.root}/log 2>&1")
         os.makedirs(self.root + "/sysroot/etc/c69")
         open(self.root + "/sysroot/etc/c69/dashboard.conf", "w").write(f"reader={self.root}/reader\n")
         fifo = self.root + "/dash-input"
@@ -191,34 +192,73 @@ def stop():
     assert '["percent_finished"]' in meta and '["percent_finished"] = 0,' not in meta, meta
 
 
-def dashboard():
-    """From the dashboard into the reader and back, twice, and a clean stop."""
-    a = App("dashboard", dashboard=True)
-    a.shot("home")
+def shelf():
+    """Read a book from the dashboard's Shelf, come back, find the progress there."""
+    a = App("shelf", dashboard=True)
     yield a
-    home = a.epdd.panel.copy()
+    index = a.root + "/sysroot/var/cache/c69-shelf/index.tsv"
+    rows = lambda: [l.split("\t") for l in open(index).read().split("\n")[1:-1]]
+    done = lambda: os.path.exists(index) and "\tdone\n" in open(index).read()
     running = lambda: subprocess.run(["pgrep", "-g", str(a.p.pid), "-f", "launch.lua"],
                                      capture_output=True).returncode == 0
     a.inp.listening = running
-    for n in range(2):
-        a.do("opening", lambda: a.inp.key(CENTRE))
-        a.wait(running)
-        a.epdd.settle(3.5, 60)
-        a.shot("reader")
-        a.key(PGDN, "list-moves")
-        a.key(CENTRE, "exit-dialog", hold=0.8)
-        a.key(PGDN, "exit-focused")
-        a.do("back-home", lambda: a.inp.key(CENTRE))
-        a.wait(lambda: not running())
-        a.settle()
-        # The clock may have moved on. Nothing else may differ.
-        assert (home == a.epdd.panel).mean() > 0.98, "not back at the same home screen"
+
+    def leave():
+        a.inp.chord()
+        a.wait(lambda: not running(), 15)
+        a.wait(lambda: subprocess.run(["pgrep", "-g", str(a.p.pid), "-f", "index.lua"],
+                                      capture_output=True).returncode != 0, 30)
+        a.settle(2.5)
+
+    a.wait(done, 30)
+    a.settle(2.5)
+    a.shot("shelf")
+    assert [r[5] for r in rows()] == ["Alice’s Adventures in Wonderland", "Sample"], rows()
+    a.do("opening", lambda: a.inp.key(CENTRE))
+    a.wait(running)
+    a.epdd.settle(3.5, 60)
+    a.shot("book")
+    for _ in range(3):
+        a.key(PGDN, "page")
+    leave()
+    a.shot("shelf-after-reading")
+    assert int(rows()[0][1]) > 10 and int(rows()[0][2]) > 3, rows()
+    # Stopping the dashboard takes the reader with it.
     a.do("opening", lambda: a.inp.key(CENTRE))
     a.wait(running)
     a.epdd.settle(3.5, 60)
     a.p.terminate()
     a.wait(lambda: a.p.poll() is not None)
     a.wait(lambda: not running(), 8)
+
+
+def leaf():
+    """Opened on one picture: the page keys go through the folder."""
+    d = tempfile.mkdtemp(prefix="c69-pics-")
+    subprocess.check_call([sys.executable, HERE + "/library.py", d])
+    p = d + "/sd/DCIM/"
+    for f in os.listdir(p):
+        os.remove(p + f)
+    for n, shade in enumerate((250, 130, 20)):
+        Image.new("L", (300, 400), shade).save(f"{p}{n}.png")
+    a = App("leaf", args=[p + "1.png"])
+    yield a
+    dark = lambda: (a.epdd.panel == 0).mean()
+    mid = dark()
+    assert 0.3 < mid < 0.7, mid
+    a.key(PGDN, "next")
+    a.epdd.settle(1.5, 30)
+    assert dark() > 0.85, dark()
+    a.key(PGUP, "back")
+    a.epdd.settle(1.5, 30)
+    assert abs(dark() - mid) < 0.05, dark()
+    a.key(PGUP, "first")
+    a.epdd.settle(1.5, 30)
+    assert dark() < 0.15, dark()
+    a.epdd.settle(2.5, 30)
+    a.inp.key(CENTRE, hold=0.9)
+    a.wait(lambda: a.p.poll() is not None, 15)
+    assert a.p.returncode == 0, a.p.returncode
 
 
 def pdf():
@@ -289,7 +329,7 @@ def touch():
     a.do("tap-outside", lambda: a.inp.tap(380, 950))
 
 
-ALL = [buttons, reading, stop, pdf, images, power, touch]
+ALL = [buttons, reading, stop, pdf, images, leaf, power, touch]
 
 
 def run(f):
@@ -320,5 +360,5 @@ if __name__ == "__main__":
         sys.exit(run(globals()[opt.scenario[0]]))
     flags = [x for x in sys.argv[1:] if x not in opt.scenario]
     ps = [subprocess.Popen([sys.executable, __file__, *flags, n])
-          for n in (opt.scenario or [f.__name__ for f in ALL] + ["dashboard"] * bool(opt.dashboard))]
+          for n in (opt.scenario or [f.__name__ for f in ALL] + ["shelf"] * bool(opt.dashboard))]
     sys.exit(max(p.wait() for p in ps))

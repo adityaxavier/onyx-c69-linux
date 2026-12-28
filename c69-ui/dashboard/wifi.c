@@ -91,7 +91,10 @@ static int request(const char *cmd, char *out, size_t len)
 	if (send(ctrl_fd, cmd, strlen(cmd), 0) < 0)
 		goto lost;
 	p = (struct pollfd){ .fd = ctrl_fd, .events = POLLIN };
-	if (poll(&p, 1, 2000) <= 0)
+	do /* an app or a file job ending interrupts this */
+		n = poll(&p, 1, 2000);
+	while (n < 0 && errno == EINTR);
+	if (n <= 0)
 		goto lost;
 	n = recv(ctrl_fd, out, len - 1, 0);
 	if (n < 0)

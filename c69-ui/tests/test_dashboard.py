@@ -29,10 +29,17 @@ def main(build):
     try:
         s.start_epdd()
         s.start_dash()
-        home = s.pixels()
+
+        # Holding centre on the shelf opens the menu, and again returns.
+        shelf = s.pixels()
+        s.press("centre", hold=.8)
+        assert s.pixels() != shelf
+        s.press("centre", hold=.8)
+        s.press("centre", hold=.8)
+        menu = s.pixels()
 
         # Wi-Fi: join a new network with an accented name.
-        s.press("next", "centre", "next", "next", "next", "next", "centre")
+        s.press("next", "next", "next", "centre", "next", "next", "next", "next", "centre")
         type_by_touch(s, "s3cret pw!")
         s.tap(660, 890)
         s.until(lambda: s.wpa.saves == 1, 8)
@@ -52,25 +59,26 @@ def main(build):
         print("ok   wrong password")
 
         s.press("centre", hold=.8)
-        s.press("centre", hold=.8)
 
-        # Reader: covers the dashboard, buttons do not leak, screen returns.
+        # Browser: covers the dashboard, buttons do not leak, menu returns.
         s.press("prev", "centre")  # not installed yet
         assert s.dash.poll() is None
-        with open(s.reader, "w") as f:
+        with open(s.dir + "/browser", "w") as f:
             f.write("#!/bin/sh\n%s/c69-epdctl clear\nsleep 1.5\n"
                     "exec %s/c69-epdctl pattern\n" % (s.build, s.build))
-        os.chmod(s.reader, 0o755)
+        os.chmod(s.dir + "/browser", 0o755)
         s.press("centre")
         time.sleep(3)
-        assert abs(s.pixels().count(0) - home.count(0)) < 12000
-        print("ok   reader opens and closes")
+        s.press("prev", "prev")
+        assert abs(s.pixels().count(0) - menu.count(0)) < 12000
+        print("ok   browser opens and closes")
 
         # Touch: Settings, 12 hour clock, saved to disk.
-        s.tap(300, 312 + 4 * 104 + 50)
+        s.tap(300, 160 + 7 * 78 + 40)
         s.tap(300, 160 + 78 * 2 + 40)
         conf = open(s.root + "/etc/c69/dashboard.conf").read()
-        assert "clock_24h=0" in conf and "utc_offset_min=330" in conf, conf
+        assert "clock_24h=0" in conf and "utc_offset_min=330" in conf and \
+            "home=/root\n" in conf, conf
         print("ok   touch and settings")
 
         # SD card: mounted without running programs from it.
@@ -88,6 +96,9 @@ def main(build):
         assert s.pixels().count(0) < 8000
         assert s.dash.poll() is None and "Warn" not in log(), log()
         print("ok   power off")
+    except BaseException:
+        s.shot("/tmp/failed-dashboard.pgm")
+        raise
     finally:
         s.stop()
 

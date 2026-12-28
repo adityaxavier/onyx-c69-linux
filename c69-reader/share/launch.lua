@@ -13,4 +13,11 @@ package.preload["device"] = function()
 end
 package.preload["docsettings"] = function() return require("c69/docsettings") end
 
+-- Given a file rather than a folder. (A folder can be opened, but not read.)
+local file = arg[1] and io.open(arg[1], "rb")
+if file then
+    if file:read(1) then require("c69/fromshelf").setup() end
+    file:close()
+end
+
 return assert(loadfile("reader.lua"))(unpack(arg))

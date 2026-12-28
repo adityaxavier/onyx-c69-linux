@@ -15,7 +15,6 @@
 
 #include "sys.h"
 
-#define SD_MOUNT "/mnt/sd"
 #define CONFIG_PATH "/etc/c69/dashboard.conf"
 
 extern char **environ;
@@ -310,14 +309,18 @@ void sys_human(unsigned long long bytes, char *buf, size_t len)
 		snprintf(buf, len, "%.0f GB", g);
 	else if (g >= 1)
 		snprintf(buf, len, "%.1f GB", g);
-	else
+	else if (bytes >= 1000000)
 		snprintf(buf, len, "%.0f MB", bytes / 1e6);
+	else
+		snprintf(buf, len, "%llu KB", (bytes + 999) / 1000);
 }
 
 /* ---- settings ---- */
 
 struct config config = { .clock_24h = 1, .full_every = 8,
-			 .reader = "/usr/local/bin/c69-reader" };
+			 .reader = "/usr/local/bin/c69-reader",
+			 .browser = "/usr/local/bin/c69-browser",
+			 .home = "/root" };
 
 void config_load(void)
 {
@@ -340,6 +343,12 @@ void config_load(void)
 			else if (!strncmp(line, "reader=/", 8))
 				snprintf(config.reader, sizeof(config.reader),
 					 "%s", line + 7);
+			else if (!strncmp(line, "browser=/", 9))
+				snprintf(config.browser, sizeof(config.browser),
+					 "%s", line + 8);
+			else if (!strncmp(line, "home=/", 6))
+				snprintf(config.home, sizeof(config.home),
+					 "%s", line + 5);
 		}
 		fclose(f);
 	}
@@ -358,9 +367,10 @@ int config_save(void)
 	f = fopen(tmp, "w");
 	if (!f)
 		return -1;
-	fprintf(f, "utc_offset_min=%d\nclock_24h=%d\nfull_every=%d\nreader=%s\n",
+	fprintf(f, "utc_offset_min=%d\nclock_24h=%d\nfull_every=%d\nreader=%s\n"
+		"browser=%s\nhome=%s\n",
 		config.utc_offset_min, config.clock_24h, config.full_every,
-		config.reader);
+		config.reader, config.browser, config.home);
 	bad = fflush(f) || fsync(fileno(f));
 	bad |= fclose(f);
 	return bad ? -1 : rename(tmp, path);

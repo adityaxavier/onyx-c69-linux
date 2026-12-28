@@ -4,12 +4,18 @@
  * the display daemon only drives pixels that differ, so that costs nothing on
  * the panel and leaves no state to keep in step.
  */
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/utsname.h>
 #include <time.h>
 
+#include "bt.h"
+#include "files.h"
+#include "shelf.h"
 #include "sys.h"
 #include "ui.h"
 #include "wifi.h"
@@ -17,7 +23,7 @@
 LV_FONT_DECLARE(font_small)
 LV_FONT_DECLARE(font_body)
 LV_FONT_DECLARE(font_title)
-LV_FONT_DECLARE(font_clock)
+LV_FONT_DECLARE(font_value)
 
 #define I_WIFI "\xef\x87\xab"
 #define I_SD "\xef\x9f\x82"
@@ -38,34 +44,73 @@ LV_FONT_DECLARE(font_clock)
 #define I_DELETE "\xef\x95\x9a"
 #define I_CHIP "\xef\x8b\x9b"
 #define I_CONTRAST "\xef\x81\x82"
+#define I_BT "\xef\x8a\x93"
+#define I_FOLDER "\xef\x81\xbb"
+#define I_FILE "\xef\x85\x9b"
+#define I_TEXT "\xef\x85\x9c"
+#define I_IMAGE "\xef\x80\xbe"
+#define I_GLOBE "\xef\x82\xac"
+#define I_KEYBOARD "\xef\x84\x9c"
+#define I_HEADPHONES "\xef\x80\xa5"
+#define I_GAMEPAD "\xef\x84\x9b"
+#define I_MOUSE "\xef\xa3\x8c"
+#define I_PHONE "\xef\x8f\x8d"
+#define I_COMPUTER "\xef\x84\x88"
+#define I_TRASH "\xef\x87\xb8"
+#define I_COPY "\xef\x83\x85"
+#define I_CUT "\xef\x83\x84"
+#define I_PASTE "\xef\x83\xaa"
+#define I_PLUS "\xef\x81\xa7"
+#define I_PEN "\xef\x8c\x84"
+#define I_EYE "\xef\x81\xae"
 
 #define PAD 36
 #define STATUS_H 56
 #define HINT_H 52
 #define MAX_NETS 24
+#define MAX_BT 24
+#define FILES_PER_PAGE 40
 
-enum page { P_HOME, P_WIFI, P_NET, P_PASS, P_STORAGE, P_BATTERY, P_SETTINGS,
+enum page { P_HOME, P_MENU, P_WIFI, P_NET, P_TYPE, P_FILES, P_FILE, P_DELETE,
+	    P_BT, P_BT_DEVICE, P_BT_ASK, P_STORAGE, P_BATTERY, P_SETTINGS,
 	    P_ZONE, P_ABOUT, P_POWER, P_CONFIRM, P_BUSY };
 
 static enum page page;
 static lv_group_t *group;
-static lv_obj_t *list, *hint, *keyboard, *pass_label;
+static lv_obj_t *list, *hint, *keyboard, *typed_label;
 static lv_style_t st_row, st_row_on, st_key, st_key_on;
 static lv_timer_t *notice_timer;
 static char notice[96];
 
 /* Which row is focused, by name, so it survives a rebuild. */
-static char focus_id[64], home_focus[64];
+static char focus_id[64], menu_focus[64];
 
 static struct wifi_net nets[MAX_NETS], chosen;
 static int nnets;
-static char pass[64];
 static int key_set; /* letters, capitals, symbols */
+
+/* What the keyboard page is asking for. */
+static struct {
+	const char *title, *label;
+	char about[256], text[128];
+	void (*done)(const char *text);
+	enum page from;
+} typing;
+
+/* Files: "" is the list of places to look. */
+static char dir[1024], chosen_path[1280], held_path[1280];
+static struct entry *entries;
+static int nentries, first_entry, held_move;
+
+static struct bt_device bt_list[MAX_BT], bt_chosen;
+static enum page asked_from;
 static struct volume vols[4];
 static int restart; /* on the confirm page: restart instead of power off */
 
 static void go(enum page p);
 static void rebuild(void);
+static const char *file_id(const char *name);
+static const char *base_name(const char *path);
 
 typedef void (*row_fn)(void *arg);
 struct row { row_fn fn; void *arg; char id[64]; };
@@ -140,9 +185,15 @@ static void row(const char *id, const char *icon, const char *title,
 		lv_obj_align(l, LV_ALIGN_LEFT_MID, 16, 0);
 	}
 	if (right) {
-		l = text(o, &font_body, right);
-		lv_obj_align(l, LV_ALIGN_RIGHT_MID, -16, 0);
+		l = text(o, &font_value, right);
 		lv_obj_update_layout(l);
+		if (lv_obj_get_width(l) > w / 2) {
+			lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+			lv_obj_set_size(l, w / 2,
+					lv_font_get_line_height(&font_value));
+			lv_obj_update_layout(l);
+		}
+		lv_obj_align(l, LV_ALIGN_RIGHT_MID, -16, 0);
 		rw = lv_obj_get_width(l) + 32;
 	}
 	l = text(o, &font_body, title);
@@ -214,19 +265,6 @@ static int clock_is_set(void)
 	return time(NULL) > 1700000000;
 }
 
-static void battery_text(const struct battery *b, char *s, size_t n)
-{
-	if (b->percent < 0)
-		snprintf(s, n, "Battery level unknown");
-	else
-		snprintf(s, n, "%s%d%%%s", b->estimated ? "About " : "",
-			 b->percent,
-			 b->charging  ? ", charging"
-			 : b->full    ? ", full"
-			 : b->plugged ? ", plugged in, charging paused"
-				      : "");
-}
-
 static const char *signal_text(int dbm)
 {
 	return dbm >= -55 ? "Strong" : dbm >= -70 ? "Good" : "Weak";
@@ -252,11 +290,12 @@ static void hint_default(void)
 {
 	if (notice[0])
 		lv_label_set_text(hint, notice);
-	else if (page == P_PASS)
+	else if (page == P_TYPE)
 		lv_label_set_text(hint, "Page keys: move    Hold: up or down    "
 					"Centre: type");
 	else if (page == P_HOME)
-		lv_label_set_text(hint, "Page keys: move    Centre: open");
+		lv_label_set_text(hint, "Page keys: move    Centre: open    "
+					"Hold centre: menu");
 	else
 		lv_label_set_text(hint, "Page keys: move    Centre: open    "
 					"Hold centre: back");
@@ -285,12 +324,17 @@ static void act_go(void *arg) { go((enum page)(intptr_t)arg); }
 static enum page parent_of(enum page p)
 {
 	switch (p) {
-	case P_NET:
-	case P_PASS: return P_WIFI;
+	case P_NET: return P_WIFI;
+	case P_TYPE: return typing.from;
+	case P_FILE: return P_FILES;
+	case P_DELETE: return P_FILE;
+	case P_BT_DEVICE: return P_BT;
+	case P_BT_ASK: return asked_from;
 	case P_ZONE:
 	case P_ABOUT: return P_SETTINGS;
 	case P_CONFIRM: return P_POWER;
-	default: return P_HOME;
+	case P_MENU: return P_HOME;
+	default: return P_MENU;
 	}
 }
 
@@ -299,23 +343,40 @@ static void back_row(void)
 	row("back", I_LEFT, "Back", NULL, NULL, GO(parent_of(page)));
 }
 
-static void act_read(void *arg)
+static enum page opened_from;
+
+/* path may be NULL for the app's own first screen. */
+static void open_with(enum app a, const char *path)
 {
-	(void)arg;
-	if (app_start_reader()) {
-		say("The book reader is not installed yet");
+	char copy[1280];
+
+	snprintf(copy, sizeof(copy), "%s", path ? path : "");
+	if (app_start(a, path ? copy : NULL)) {
+		say(a == APP_BROWSER ? "The web browser is not installed yet"
+				     : "The book reader is not installed yet");
 		return;
 	}
+	opened_from = page;
 	go(P_BUSY);
 }
 
-void ui_reader_closed(int status)
+static void act_browser(void *arg) { (void)arg; open_with(APP_BROWSER, NULL); }
+static void shelf_open(const char *path) { open_with(APP_READER, path); }
+static void shelf_menu(void) { go(P_MENU); }
+
+void ui_app_closed(enum app a, int status)
 {
-	go(P_HOME);
+	int browser = a == APP_BROWSER;
+
+	go(opened_from);
+	if (!browser)
+		shelf_refresh();
 	if (status == 127 || status == 126)
-		say("The book reader could not be started");
+		say(browser ? "The web browser could not be started"
+			    : "The book reader could not be started");
 	else if (status)
-		say("The book reader stopped unexpectedly");
+		say(browser ? "The web browser stopped unexpectedly"
+			    : "The book reader stopped unexpectedly");
 }
 
 static void start_connect(const char *p)
@@ -331,6 +392,37 @@ static void start_connect(const char *p)
 	say(s);
 }
 
+static void start_typing(const char *title, const char *label,
+			 const char *about, const char *start,
+			 void (*done)(const char *))
+{
+	typing.title = title;
+	typing.label = label;
+	typing.done = done;
+	typing.from = page;
+	snprintf(typing.about, sizeof(typing.about), "%s", about);
+	snprintf(typing.text, sizeof(typing.text), "%s", start);
+	key_set = 0;
+	go(P_TYPE);
+}
+
+static void password_typed(const char *p)
+{
+	if (strlen(p) < 8)
+		say("Wi-Fi passwords have at least 8 characters");
+	else if (strlen(p) > 63)
+		say("Wi-Fi passwords have at most 63 characters");
+	else
+		start_connect(p);
+}
+
+static void ask_password(void)
+{
+	start_typing("Wi-Fi password", "Password for", chosen.name, "",
+		     password_typed);
+	typing.from = P_WIFI;
+}
+
 static void act_net(void *arg)
 {
 	chosen = *(struct wifi_net *)arg;
@@ -341,9 +433,7 @@ static void act_net(void *arg)
 	} else if (chosen.sec == SEC_OPEN) {
 		start_connect(NULL);
 	} else {
-		pass[0] = 0;
-		key_set = 0;
-		go(P_PASS);
+		ask_password();
 	}
 }
 
@@ -352,9 +442,7 @@ static void act_join_saved(void *arg) { (void)arg; start_connect(NULL); }
 static void act_new_pass(void *arg)
 {
 	(void)arg;
-	pass[0] = 0;
-	key_set = 0;
-	go(P_PASS);
+	ask_password();
 }
 
 static void act_forget(void *arg)
@@ -395,7 +483,8 @@ static void act_volume(void *arg)
 				   : "You can take the card out now");
 	else
 		say(sys_mount(v) ? "Could not read this card"
-				 : "The card is ready at /mnt/sd");
+				 : "The card is ready");
+	shelf_refresh();
 	rebuild();
 }
 
@@ -477,9 +566,9 @@ static void act_power_now(void *arg)
 #define K_SHIFT "ABC"
 #define K_SMALL "abc"
 #define K_SYM "#+"
-#define K_JOIN "Connect"
 #define K_SPACE "Space"
-#define LAST_ROWS "\n", K_SPACE, I_DELETE, I_CROSS, K_JOIN, ""
+#define K_DONE "Done"
+#define LAST_ROWS "\n", K_SPACE, I_DELETE, I_CROSS, K_DONE, ""
 
 static const char *const keys_small[] = {
 	"1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
@@ -497,9 +586,9 @@ static const char *const keys_sym[] = {
 	";", ":", "'", "\"", ",", ".", "<", ">", "/", "?", "\n",
 	"`", "~", K_SMALL, K_SHIFT, LAST_ROWS };
 
-static void show_pass(void)
+static void show_typed(void)
 {
-	lv_label_set_text_fmt(pass_label, "%s_", pass);
+	lv_label_set_text_fmt(typed_label, "%s_", typing.text);
 }
 
 static void key_pressed(lv_event_t *e)
@@ -508,7 +597,8 @@ static void key_pressed(lv_event_t *e)
 	uint32_t sel = lv_buttonmatrix_get_selected_button(kb);
 	const char *k = sel == LV_BUTTONMATRIX_BUTTON_NONE
 				? NULL : lv_buttonmatrix_get_button_text(kb, sel);
-	size_t n = strlen(pass);
+	char *t = typing.text;
+	size_t n = strlen(t);
 
 	if (!k)
 		return;
@@ -518,32 +608,34 @@ static void key_pressed(lv_event_t *e)
 					    : key_set == 2 ? keys_sym
 							   : keys_small);
 	} else if (!strcmp(k, I_DELETE)) {
-		if (n)
-			pass[n - 1] = 0;
-		show_pass();
+		/* A whole character: names can hold accented letters. */
+		while (n && ((unsigned char)t[--n] & 0xc0) == 0x80)
+			;
+		t[n] = 0;
+		show_typed();
 	} else if (!strcmp(k, I_CROSS)) {
-		go(P_WIFI);
-	} else if (!strcmp(k, K_JOIN)) {
-		if (n < 8)
-			say("Wi-Fi passwords have at least 8 characters");
-		else
-			start_connect(pass);
-	} else if (n < sizeof(pass) - 1) {
-		pass[n] = !strcmp(k, K_SPACE) ? ' ' : k[0];
-		pass[n + 1] = 0;
-		show_pass();
+		go(typing.from);
+	} else if (!strcmp(k, K_DONE)) {
+		char copy[sizeof(typing.text)];
+
+		strcpy(copy, t);
+		typing.done(copy);
+	} else if (n < sizeof(typing.text) - 1) {
+		t[n] = !strcmp(k, K_SPACE) ? ' ' : k[0];
+		t[n + 1] = 0;
+		show_typed();
 	}
 }
 
-static void build_pass(void)
+static void build_type(void)
 {
 	lv_obj_t *scr = lv_screen_active(), *o;
 	int w = lv_obj_get_width(scr);
 
 	lv_obj_set_hidden(list, true);
-	o = text(scr, &font_small, "Password for");
+	o = text(scr, &font_small, typing.label);
 	lv_obj_set_pos(o, PAD, STATUS_H + 118);
-	o = text(scr, &font_body, chosen.name);
+	o = text(scr, &font_body, typing.about);
 	lv_label_set_long_mode(o, LV_LABEL_LONG_MODE_DOTS);
 	lv_obj_set_size(o, w - 2 * PAD, lv_font_get_line_height(&font_body));
 	lv_obj_set_pos(o, PAD, STATUS_H + 152);
@@ -551,10 +643,10 @@ static void build_pass(void)
 	o = box(scr, PAD, STATUS_H + 220, w - 2 * PAD, 150);
 	lv_obj_set_style_border_width(o, 3, 0);
 	lv_obj_set_style_pad_all(o, 14, 0);
-	pass_label = text(o, &font_body, "");
-	lv_label_set_long_mode(pass_label, LV_LABEL_LONG_MODE_WRAP);
-	lv_obj_set_width(pass_label, LV_PCT(100));
-	show_pass();
+	typed_label = text(o, &font_body, "");
+	lv_label_set_long_mode(typed_label, LV_LABEL_LONG_MODE_WRAP);
+	lv_obj_set_width(typed_label, LV_PCT(100));
+	show_typed();
 
 	keyboard = lv_buttonmatrix_create(scr);
 	lv_obj_remove_style_all(keyboard);
@@ -580,52 +672,667 @@ static void build_pass(void)
 
 static void build_home(void)
 {
-	lv_obj_t *scr = lv_screen_active(), *o;
+	lv_obj_t *scr = lv_screen_active();
+
+	lv_obj_set_hidden(list, true);
+	shelf_build(box(scr, 0, STATUS_H, lv_obj_get_width(scr),
+			lv_obj_get_height(scr) - STATUS_H - HINT_H), group);
+}
+
+static void build_menu(void)
+{
+	const struct bt_status *bt = bt_status();
 	struct wifi_status w;
 	struct battery b;
-	char s[128], t[64], f[32], n[32];
-	time_t now = time(NULL);
+	char s[64];
 
-	if (clock_is_set()) {
-		clock_text(s, sizeof(s));
-		o = text(scr, &font_clock, s);
-		lv_obj_align(o, LV_ALIGN_TOP_MID, 0, STATUS_H + 26);
-		strftime(s, sizeof(s), "%A %-d %B", localtime(&now));
-		o = text(scr, &font_body, s);
-		lv_obj_align(o, LV_ALIGN_TOP_MID, 0, STATUS_H + 196);
-	} else {
-		o = text(scr, &font_title, "Clock not set");
-		lv_obj_align(o, LV_ALIGN_TOP_MID, 0, STATUS_H + 70);
-		o = text(scr, &font_body, "Connect to Wi-Fi to set it");
-		lv_obj_align(o, LV_ALIGN_TOP_MID, 0, STATUS_H + 136);
-	}
-
-	row("read", I_BOOK, "Read", "Open your books", NULL, act_read, NULL);
-
+	row("back", I_BOOK, "Library", NULL, NULL, GO(P_HOME));
+	row("files", I_FOLDER, "Files", NULL, NULL, GO(P_FILES));
+	row("browser", I_GLOBE, "Web browser", NULL, NULL, act_browser, NULL);
 	wifi_status(&w);
-	if (!w.available)
-		snprintf(s, sizeof(s), "Not available");
-	else if (w.connected)
-		snprintf(s, sizeof(s), "%s", w.name);
-	else
-		snprintf(s, sizeof(s), w.connecting ? "Connecting..."
-						    : "Not connected");
-	row("wifi", I_WIFI, "Wi-Fi", s, NULL, GO(P_WIFI));
+	row("wifi", I_WIFI, "Wi-Fi", NULL,
+	    !w.available    ? "Not available"
+	    : w.connected   ? w.name
+	    : w.connecting  ? "Connecting..."
+			    : "Not connected", GO(P_WIFI));
+	snprintf(s, sizeof(s), "%s", !bt->available ? "Not available"
+				     : bt->powered  ? "On" : "Off");
+	if (bt->powered && bt_devices(bt_list, 1) && bt_list[0].connected)
+		snprintf(s, sizeof(s), "%s", bt_list[0].name);
+	row("bt", I_BT, "Bluetooth", NULL, s, GO(P_BT));
 
 	sys_volumes(vols, 1);
-	sys_human(vols[0].free, f, sizeof(f));
-	sys_human(vols[0].total, n, sizeof(n));
-	snprintf(s, sizeof(s), "%s free of %s", f, n);
-	row("storage", I_DISK, "Storage", s, NULL, GO(P_STORAGE));
+	sys_human(vols[0].free, s, sizeof(s) - 5);
+	strcat(s, " free");
+	row("storage", I_DISK, "Storage", NULL, s, GO(P_STORAGE));
 
 	sys_battery(&b);
-	battery_text(&b, t, sizeof(t));
-	row("battery", I_BOLT, "Battery", t, NULL, GO(P_BATTERY));
-	row("settings", I_COG, "Settings", "Clock, display, about", NULL,
-	    GO(P_SETTINGS));
-	row("power", I_POWER, "Power", "Turn off or restart", NULL,
-	    GO(P_POWER));
+	if (b.percent < 0)
+		snprintf(s, sizeof(s), "Unknown");
+	else
+		snprintf(s, sizeof(s), "%d%%%s", b.percent,
+			 b.charging ? ", charging" : "");
+	row("battery", I_BOLT, "Battery", NULL, s, GO(P_BATTERY));
+	row("settings", I_COG, "Settings", NULL, NULL, GO(P_SETTINGS));
+	row("power", I_POWER, "Restart or turn off", NULL, NULL, GO(P_POWER));
 }
+
+/* ---- files ---- */
+
+static const char *base_name(const char *path)
+{
+	const char *slash = strrchr(path, '/');
+
+	return slash && slash[1] ? slash + 1 : path;
+}
+
+enum kind { K_OTHER, K_BOOK, K_TEXT, K_PICTURE, K_PAGE };
+
+static enum kind kind_of(const char *name)
+{
+	static const struct { const char *ext; enum kind kind; } known[] = {
+		{ "epub", K_BOOK }, { "pdf", K_BOOK }, { "djvu", K_BOOK },
+		{ "djv", K_BOOK }, { "cbz", K_BOOK }, { "cbr", K_BOOK },
+		{ "cbt", K_BOOK }, { "fb2", K_BOOK }, { "mobi", K_BOOK },
+		{ "azw", K_BOOK }, { "azw3", K_BOOK }, { "prc", K_BOOK },
+		{ "chm", K_BOOK }, { "xps", K_BOOK }, { "rtf", K_BOOK },
+		{ "doc", K_BOOK }, { "docx", K_BOOK }, { "odt", K_BOOK },
+		{ "txt", K_TEXT }, { "md", K_TEXT }, { "log", K_TEXT },
+		{ "jpg", K_PICTURE }, { "jpeg", K_PICTURE },
+		{ "png", K_PICTURE }, { "gif", K_PICTURE },
+		{ "webp", K_PICTURE }, { "bmp", K_PICTURE },
+		{ "svg", K_PICTURE }, { "tif", K_PICTURE },
+		{ "tiff", K_PICTURE },
+		{ "html", K_PAGE }, { "htm", K_PAGE }, { "xhtml", K_PAGE } };
+	const char *dot = strrchr(name, '.');
+	size_t n = strlen(name);
+
+	if (n > 8 && !strcasecmp(name + n - 8, ".fb2.zip"))
+		return K_BOOK;
+	for (size_t i = 0; dot && i < sizeof(known) / sizeof(known[0]); i++)
+		if (!strcasecmp(dot + 1, known[i].ext))
+			return known[i].kind;
+	return K_OTHER;
+}
+
+static const char *kind_icon(const struct entry *e)
+{
+	static const char *const icons[] = { I_FILE, I_BOOK, I_TEXT, I_IMAGE,
+					     I_GLOBE };
+
+	return e->dir ? I_FOLDER : icons[kind_of(e->name)];
+}
+
+/* A row name that also tells long file names apart. */
+static const char *file_id(const char *name)
+{
+	static char id[24];
+	unsigned h = 5381;
+
+	while (*name)
+		h = h * 33 + (unsigned char)*name++;
+	snprintf(id, sizeof(id), "file%08x", h);
+	return id;
+}
+
+static const char *why(int e)
+{
+	switch (e) {
+	case EEXIST:
+	case ENOTEMPTY: return "There is already something with that name";
+	case ENOSPC: return "There is not enough free space";
+	case EPERM:
+	case EACCES: return "This folder can only be looked at";
+	case EROFS: return "The card is write protected";
+	case EINVAL: return "That does not work with this name or folder";
+	case ENOENT: return "It is not there any more";
+	case EFBIG: return "The file is too big for this card";
+	case EINTR: return "Stopped";
+	case EBUSY: return "Something else is still being copied";
+	default: return "That did not work";
+	}
+}
+
+static void show_dir(const char *path, const char *focus)
+{
+	char copy[sizeof(dir)];
+
+	snprintf(copy, sizeof(copy), "%s", path);
+	strcpy(dir, copy);
+	first_entry = 0;
+	if (focus && dir[0]) {
+		int n = files_list(dir, &entries);
+
+		for (int i = 0; i < n; i++)
+			if (!strcmp(entries[i].name, focus))
+				first_entry = i - i % FILES_PER_PAGE;
+		free(entries);
+		entries = NULL;
+	}
+	go(P_FILES);
+	if (focus) {
+		strcpy(focus_id, file_id(focus));
+		rebuild();
+	}
+}
+
+static int is_place(const char *path)
+{
+	return !strcmp(path, config.home) || !strcmp(path, SD_MOUNT) ||
+	       !strcmp(path, "/");
+}
+
+static void dir_up(void)
+{
+	char up[sizeof(dir)], name[256];
+
+	if (is_place(dir)) {
+		show_dir("", NULL);
+		return;
+	}
+	snprintf(up, sizeof(up), "%s", dir);
+	snprintf(name, sizeof(name), "%s", base_name(dir));
+	*strrchr(up, '/') = 0;
+	show_dir(up[0] ? up : "/", name);
+}
+
+static void act_up(void *arg) { (void)arg; dir_up(); }
+static void act_place(void *arg) { show_dir(arg, NULL); }
+
+static void act_entry(void *arg)
+{
+	struct entry *e = arg;
+	int is_dir = e->dir;
+
+	if (snprintf(chosen_path, sizeof(chosen_path), "%s/%s",
+		     !strcmp(dir, "/") ? "" : dir, e->name) >=
+	    (int)(is_dir ? sizeof(dir) : sizeof(chosen_path))) {
+		say("This folder is too deep to open");
+		return;
+	}
+	if (is_dir)
+		show_dir(chosen_path, NULL);
+	else
+		go(P_FILE);
+}
+
+static void act_more(void *arg)
+{
+	first_entry += (int)(intptr_t)arg;
+	go(P_FILES);
+}
+
+static void act_folder(void *arg)
+{
+	(void)arg;
+	strcpy(chosen_path, dir);
+	go(P_FILE);
+}
+
+static void folder_typed(const char *name)
+{
+	char copy[128];
+
+	snprintf(copy, sizeof(copy), "%s", name);
+	if (files_new_folder(dir, copy))
+		say(why(errno));
+	else
+		show_dir(dir, copy);
+}
+
+static void act_new_folder(void *arg)
+{
+	(void)arg;
+	start_typing("New folder", "In", base_name(dir), "", folder_typed);
+}
+
+static void job_started(int failed)
+{
+	int e = errno;
+
+	if (failed)
+		say(why(e));
+	else
+		rebuild();
+}
+
+static void act_paste(void *arg)
+{
+	int bad;
+
+	(void)arg;
+	bad = files_start(held_move ? JOB_MOVE : JOB_COPY, held_path, dir);
+	if (!bad)
+		held_path[0] = 0;
+	job_started(bad);
+}
+
+static void act_drop(void *arg)
+{
+	(void)arg;
+	held_path[0] = 0;
+	rebuild();
+}
+
+static void act_stop(void *arg) { (void)arg; files_cancel(); }
+
+static void job_row(void)
+{
+	static const char *const what[] = { "", "Copying", "Moving",
+					    "Deleting" };
+	int percent;
+	enum files_job job = files_running(&percent);
+	char s[32];
+
+	if (!job)
+		return;
+	snprintf(s, sizeof(s), "%d%%", percent);
+	row("stop", I_CROSS, what[job], "Choose this to stop",
+	    job == JOB_DELETE ? NULL : s, act_stop, NULL);
+}
+
+static void build_places(void)
+{
+	int n = sys_volumes(vols, 4), card = 0;
+	char s[80], f[32];
+
+	back_row();
+	job_row();
+	sys_human(vols[0].free, f, sizeof(f));
+	snprintf(s, sizeof(s), "%s free", f);
+	row("home", I_FOLDER, "My files", "On the reader", s, act_place,
+	    config.home);
+	for (int i = 1; i < n; i++) {
+		if (strcmp(vols[i].mount, SD_MOUNT)) {
+			if (!vols[i].mount[0])
+				row(vols[i].device, I_SD, "Use the SD card",
+				    NULL, NULL, act_volume, &vols[i]);
+			continue;
+		}
+		sys_human(vols[i].free, f, sizeof(f));
+		snprintf(s, sizeof(s), "%s free", f);
+		row("sd", I_SD, "SD card", NULL, s, act_place, SD_MOUNT);
+		card = 1;
+	}
+	row("system", I_CHIP, "System files", "Can only be looked at", NULL,
+	    act_place, "/");
+	if (n == 1 && !card)
+		note("No SD card. Put one in and it shows up here.");
+}
+
+static void build_files(void)
+{
+	char s[320], size[32];
+	int can;
+
+	free(entries);
+	entries = NULL;
+	nentries = 0;
+	if (!dir[0]) {
+		build_places();
+		return;
+	}
+	nentries = files_list(dir, &entries);
+	if (nentries < 0) {
+		int e = errno;
+
+		nentries = 0;
+		row("up", I_LEFT, "Back", NULL, NULL, act_up, NULL);
+		note(e == EACCES ? "This folder cannot be opened."
+				 : "This folder is not there any more.");
+		return;
+	}
+	can = files_can_change(dir);
+	row("up", I_LEFT, "Back", NULL, NULL, act_up, NULL);
+	job_row();
+	if (held_path[0] && can) {
+		snprintf(s, sizeof(s), "%s \xe2\x80\x9c%s\xe2\x80\x9d here",
+			 held_move ? "Move" : "Copy", base_name(held_path));
+		row("paste", I_PASTE, s, NULL, NULL, act_paste, NULL);
+		row("drop", I_CROSS, "Cancel", NULL, NULL, act_drop, NULL);
+	}
+	if (first_entry >= nentries)
+		first_entry = 0;
+	if (first_entry)
+		row("less", I_LEFT, "Earlier files", NULL, NULL, act_more,
+		    (void *)(intptr_t)-FILES_PER_PAGE);
+	for (int i = first_entry;
+	     i < nentries && i < first_entry + FILES_PER_PAGE; i++) {
+		sys_human(entries[i].size, size, sizeof(size));
+		row(file_id(entries[i].name), kind_icon(&entries[i]),
+		    entries[i].name, NULL, entries[i].dir ? NULL : size,
+		    act_entry, &entries[i]);
+	}
+	if (first_entry + FILES_PER_PAGE < nentries) {
+		snprintf(s, sizeof(s), "%d more",
+			 nentries - first_entry - FILES_PER_PAGE);
+		row("more", I_REDO, "Later files", NULL, s, act_more,
+		    (void *)(intptr_t)FILES_PER_PAGE);
+	}
+	if (!nentries)
+		note("This folder is empty.");
+	if (can) {
+		row("new", I_PLUS, "New folder", NULL, NULL, act_new_folder,
+		    NULL);
+		if (!is_place(dir))
+			row("this", I_COG, "Change this folder",
+			    "Rename, copy, move or delete it", NULL,
+			    act_folder, NULL);
+	}
+}
+
+static const char *files_title(void)
+{
+	return !dir[0]			    ? "Files"
+	       : !strcmp(dir, config.home)  ? "My files"
+	       : !strcmp(dir, SD_MOUNT)	    ? "SD card"
+	       : !strcmp(dir, "/")	    ? "System files"
+					    : base_name(dir);
+}
+
+static void act_open_file(void *arg)
+{
+	open_with((enum app)(intptr_t)arg, chosen_path);
+}
+
+static void act_hold(void *arg)
+{
+	held_move = (int)(intptr_t)arg;
+	strcpy(held_path, chosen_path);
+	if (!strcmp(chosen_path, dir)) {
+		dir_up();
+	} else {
+		go(P_FILES);
+	}
+	say(held_move ? "Now open the folder to move it to"
+		      : "Now open the folder to copy it to");
+}
+
+static void name_typed(const char *name)
+{
+	char copy[128], up[sizeof(dir)];
+
+	snprintf(copy, sizeof(copy), "%s", name);
+	if (files_rename(chosen_path, copy)) {
+		say(why(errno));
+		return;
+	}
+	snprintf(up, sizeof(up), "%s", chosen_path);
+	*strrchr(up, '/') = 0;
+	shelf_refresh();
+	show_dir(up, copy);
+}
+
+static void act_rename(void *arg)
+{
+	const char *name = base_name(chosen_path);
+
+	(void)arg;
+	if (strlen(name) >= sizeof(typing.text))
+		say("This name is too long to change here");
+	else
+		start_typing("Rename", "New name for", name, name, name_typed);
+}
+
+static void act_delete_now(void *arg)
+{
+	char up[sizeof(dir)];
+	int bad = files_start(JOB_DELETE, chosen_path, NULL);
+
+	(void)arg;
+	if (!bad) {
+		if (!strcmp(held_path, chosen_path))
+			held_path[0] = 0;
+		snprintf(up, sizeof(up), "%s", chosen_path);
+		*strrchr(up, '/') = 0;
+		show_dir(up, NULL);
+	}
+	job_started(bad);
+}
+
+static void build_file(void)
+{
+	struct entry e;
+	char s[80], up[sizeof(dir)], size[32], when[32];
+	enum kind k;
+
+	back_row();
+	if (files_stat(chosen_path, &e)) {
+		note("It is not there any more.");
+		return;
+	}
+	k = kind_of(e.name);
+	if (!e.dir && k == K_PAGE)
+		row("open", I_GLOBE, "Open in the web browser", NULL, NULL,
+		    act_open_file, (void *)APP_BROWSER);
+	if (!e.dir && k != K_OTHER)
+		row("read", I_BOOK, "Open in the reader", NULL, NULL,
+		    act_open_file, (void *)APP_READER);
+	snprintf(up, sizeof(up), "%s", chosen_path);
+	*strrchr(up, '/') = 0;
+	if (files_can_change(up[0] ? up : "/")) {
+		row("copy", I_COPY, "Copy", NULL, NULL, act_hold, (void *)0);
+		row("move", I_CUT, "Move", NULL, NULL, act_hold, (void *)1);
+		row("rename", I_PEN, "Rename", NULL, NULL, act_rename, NULL);
+		row("delete", I_TRASH, "Delete", NULL, NULL, GO(P_DELETE));
+	} else if (!e.dir) {
+		row("copy", I_COPY, "Copy", NULL, NULL, act_hold, (void *)0);
+	}
+	strftime(when, sizeof(when), "%-d %B %Y", localtime(&e.changed));
+	if (e.dir) {
+		snprintf(s, sizeof(s), "Folder, changed %s", when);
+	} else {
+		sys_human(e.size, size, sizeof(size));
+		snprintf(s, sizeof(s), "%s, changed %s", size, when);
+	}
+	note("%s\n%s%s", chosen_path, s,
+	     !e.dir && k == K_OTHER ? "\nNothing here can open this kind of "
+				      "file." : "");
+}
+
+static void build_delete(void)
+{
+	struct entry e = { .dir = 0 };
+
+	files_stat(chosen_path, &e);
+	row("no", I_LEFT, "Keep it", NULL, NULL, GO(P_FILE));
+	row("yes", I_TRASH, "Delete for good", NULL, NULL, act_delete_now,
+	    NULL);
+	note(e.dir ? "%s and everything in it will be gone."
+		   : "%s will be gone.", base_name(chosen_path));
+}
+
+static const char *file_title(void) { return base_name(chosen_path); }
+
+/* ---- Bluetooth ---- */
+
+static const char *bt_icon(const struct bt_device *d)
+{
+	const char *i = d->icon;
+
+	return strstr(i, "keyboard")					? I_KEYBOARD
+	       : strstr(i, "mouse") || strstr(i, "tablet")		? I_MOUSE
+	       : strstr(i, "gaming")					? I_GAMEPAD
+	       : strstr(i, "audio")					? I_HEADPHONES
+	       : strstr(i, "phone")					? I_PHONE
+	       : strstr(i, "computer")					? I_COMPUTER
+									: I_BT;
+}
+
+static void act_bt_power(void *arg)
+{
+	bt_set_power((int)(intptr_t)arg);
+	say(arg ? "Switching on..." : "Switching off...");
+}
+
+static void act_bt_search(void *arg) { bt_search((int)(intptr_t)arg); }
+static void act_bt_visible(void *arg) { bt_set_visible((int)(intptr_t)arg); }
+
+static void act_bt_device(void *arg)
+{
+	bt_chosen = *(struct bt_device *)arg;
+	if (bt_status()->searching) /* it gets in the way of connecting */
+		bt_search(0);
+	go(P_BT_DEVICE);
+}
+
+static void act_bt_do(void *arg)
+{
+	void (*fn[])(const char *) = { bt_pair, bt_connect, bt_disconnect,
+				       bt_cancel };
+
+	fn[(intptr_t)arg](bt_chosen.path);
+	rebuild();
+}
+
+static void act_bt_forget(void *arg)
+{
+	(void)arg;
+	bt_forget(bt_chosen.path);
+	go(P_BT);
+	say("Device forgotten");
+}
+
+static const char *near(int rssi)
+{
+	return rssi >= -60 ? "Close by" : rssi >= -80 ? "Nearby" : "Far away";
+}
+
+static void build_bt(void)
+{
+	const struct bt_status *b = bt_status();
+	int n = bt_devices(bt_list, MAX_BT), others = 0;
+	char s[128];
+
+	back_row();
+	if (!b->service) {
+		note("The Bluetooth service is not running. It may still be "
+		     "starting: this page checks again by itself.");
+		return;
+	}
+	if (!b->available) {
+		note("No Bluetooth chip was found. It needs a kernel with "
+		     "Bluetooth switched on, and the chip's firmware.");
+		return;
+	}
+	row("power", I_BT, "Bluetooth", NULL, b->powered ? "On" : "Off",
+	    act_bt_power, (void *)(intptr_t)!b->powered);
+	if (!b->powered)
+		return;
+	row("search", I_REDO, b->searching ? "Stop searching"
+					   : "Search for devices",
+	    NULL, b->searching ? "Searching..." : NULL, act_bt_search,
+	    (void *)(intptr_t)!b->searching);
+	for (int i = 0; i < n; i++) {
+		struct bt_device *d = &bt_list[i];
+
+		if (d->paired) {
+			if (d->battery >= 0)
+				snprintf(s, sizeof(s), "%d%%", d->battery);
+			row(d->path, bt_icon(d), d->name,
+			    d->connected ? "Connected" : "Not connected",
+			    d->battery >= 0 ? s : NULL, act_bt_device, d);
+			continue;
+		}
+		/* Things that only show a number are beacons and the like. */
+		if (!d->rssi || (d->name[0] && strlen(d->name) == 17 &&
+				 d->name[2] == '-' && d->name[5] == '-'))
+			continue;
+		row(d->path, bt_icon(d), d->name, near(d->rssi), "New",
+		    act_bt_device, d);
+		others++;
+	}
+	if (b->searching && !others)
+		note("Nothing new found yet. Switch the other device to "
+		     "pairing first.");
+	row("visible", I_EYE, "Let other devices find this",
+	    "For three minutes", b->visible ? "On" : "Off", act_bt_visible,
+	    (void *)(intptr_t)!b->visible);
+	note("This reader is called %s\nIts address is %s", b->name,
+	     b->address);
+}
+
+static const char *bt_device_title(void) { return bt_chosen.name; }
+
+static void build_bt_device(void)
+{
+	struct bt_device *d = &bt_chosen;
+	int n = bt_devices(bt_list, MAX_BT), found = 0;
+	const char *busy = bt_status()->busy;
+	char s[32];
+
+	for (int i = 0; i < n; i++)
+		if (!strcmp(bt_list[i].path, d->path)) {
+			*d = bt_list[i];
+			found = 1;
+		}
+	back_row();
+	if (!found) {
+		note("This device is out of reach. Search again to find it.");
+		return;
+	}
+	if (busy)
+		row("do", I_BT, busy, "Choose this to stop", NULL, act_bt_do,
+		    (void *)3);
+	else if (!d->paired)
+		row("do", I_BT, "Pair and connect", NULL, NULL, act_bt_do,
+		    (void *)0);
+	else if (!d->connected)
+		row("do", I_BT, "Connect", NULL, NULL, act_bt_do, (void *)1);
+	else
+		row("do", I_CROSS, "Disconnect", NULL, NULL, act_bt_do,
+		    (void *)2);
+	if (d->paired)
+		row("forget", I_TRASH, "Forget this device", NULL, NULL,
+		    act_bt_forget, NULL);
+	row("state", bt_icon(d), "State", NULL,
+	    d->connected ? "Connected" : d->paired ? "Paired" : "Not paired",
+	    NULL, NULL);
+	if (d->battery >= 0) {
+		snprintf(s, sizeof(s), "%d%%", d->battery);
+		row("bat", I_BOLT, "Battery", NULL, s, NULL, NULL);
+	}
+	if (d->rssi) {
+		snprintf(s, sizeof(s), "%s", near(d->rssi));
+		row("sig", I_WIFI, "Distance", NULL, s, NULL, NULL);
+	}
+	row("addr", I_INFO, "Address", NULL, d->address, NULL, NULL);
+}
+
+static void act_bt_answer(void *arg)
+{
+	bt_answer((int)(intptr_t)arg);
+	go(asked_from);
+}
+
+static void build_bt_ask(void)
+{
+	const struct bt_question *q = bt_question();
+	lv_obj_t *l;
+
+	if (q->kind == ASK_ALLOW) {
+		note("%s wants to connect to this reader.", q->device);
+	} else {
+		note(q->kind == ASK_TYPE_CODE
+			     ? "Type this code on %s and press Enter:"
+			     : "Does %s show the same code?", q->device);
+		l = text(list, &font_title, q->code);
+		lv_obj_set_width(l, lv_obj_get_width(list));
+		lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+		lv_obj_set_style_text_letter_space(l, 12, 0);
+		lv_obj_set_style_pad_ver(l, 40, 0);
+	}
+	if (q->kind != ASK_TYPE_CODE)
+		row("yes", I_CHECK, q->kind == ASK_ALLOW ? "Allow"
+							 : "Yes, pair",
+		    NULL, NULL, act_bt_answer, (void *)1);
+	row("no", I_CROSS, q->kind == ASK_TYPE_CODE ? "Close"
+			   : q->kind == ASK_ALLOW   ? "Refuse"
+						    : "No, cancel",
+	    NULL, NULL, act_bt_answer, (void *)0);
+}
+
+/* ---- the rest ---- */
 
 static void build_wifi(void)
 {
@@ -881,11 +1588,24 @@ static void build_busy(void)
 	lv_obj_center(l);
 }
 
-static const struct { const char *title; void (*build)(void); } pages[] = {
+static const char *type_title(void) { return typing.title; }
+
+static const struct {
+	const char *title;
+	void (*build)(void);
+	const char *(*title_now)(void);
+} pages[] = {
 	[P_HOME] = { NULL, build_home },
+	[P_MENU] = { "Menu", build_menu },
 	[P_WIFI] = { "Wi-Fi", build_wifi },
 	[P_NET] = { "Saved network", build_net },
-	[P_PASS] = { "Wi-Fi password", build_pass },
+	[P_TYPE] = { "", build_type, type_title },
+	[P_FILES] = { "", build_files, files_title },
+	[P_FILE] = { "", build_file, file_title },
+	[P_DELETE] = { "Are you sure?", build_delete },
+	[P_BT] = { "Bluetooth", build_bt },
+	[P_BT_DEVICE] = { "", build_bt_device, bt_device_title },
+	[P_BT_ASK] = { "Pairing", build_bt_ask },
 	[P_STORAGE] = { "Storage", build_storage },
 	[P_BATTERY] = { "Battery", build_battery },
 	[P_SETTINGS] = { "Settings", build_settings },
@@ -896,31 +1616,49 @@ static const struct { const char *title; void (*build)(void); } pages[] = {
 	[P_BUSY] = { NULL, build_busy },
 };
 
+/* Date on the left; Wi-Fi, clock and battery on the right. */
 static void build_status(lv_obj_t *scr, int w)
 {
 	struct wifi_status wf;
 	struct battery b;
+	time_t now = time(NULL);
 	lv_obj_t *o;
 	char s[64];
+	int x = w - PAD;
 
 	sys_battery(&b);
 	wifi_status(&wf);
-	if (page != P_HOME && clock_is_set()) {
-		clock_text(s, sizeof(s));
+	if (b.percent >= 0) {
+		snprintf(s, sizeof(s), "%d%%", b.percent);
 		o = text(scr, &font_small, s);
-		lv_obj_set_pos(o, PAD, 16);
+		lv_obj_update_layout(o);
+		x -= lv_obj_get_width(o);
+		lv_obj_set_pos(o, x, 16);
+		x -= 46;
+		o = box(scr, x, 20, 32, 20);
+		lv_obj_set_style_border_width(o, 2, 0);
+		lv_obj_set_style_border_color(o, lv_color_black(), 0);
+		line(scr, x + 33, 26, 3, 8);
+		if (b.percent > 4)
+			line(scr, x + 4, 24, 24 * LV_MIN(b.percent, 100) / 100,
+			     12);
+		x -= 14;
 	}
 	snprintf(s, sizeof(s), "%s%s%s", wf.connected ? I_WIFI "   " : "",
-		 b.plugged ? I_BOLT " " : "",
-		 b.percent < 0     ? ""
-		 : b.percent >= 88 ? "\xef\x89\x80"
-		 : b.percent >= 63 ? "\xef\x89\x81"
-		 : b.percent >= 38 ? "\xef\x89\x82"
-		 : b.percent >= 13 ? "\xef\x89\x83"
-				   : "\xef\x89\x84");
+		 bt_status()->powered ? I_BT "   " : "",
+		 b.plugged ? I_BOLT "   " : "");
+	if (clock_is_set())
+		clock_text(s + strlen(s), sizeof(s) - strlen(s));
 	o = text(scr, &font_small, s);
-	lv_obj_align(o, LV_ALIGN_TOP_RIGHT, -PAD, 16);
-	(void)w;
+	lv_obj_update_layout(o);
+	lv_obj_set_pos(o, x - lv_obj_get_width(o), 16);
+
+	if (clock_is_set())
+		strftime(s, sizeof(s), "%A %-d %B", localtime(&now));
+	else
+		snprintf(s, sizeof(s), "Connect to Wi-Fi to set the clock");
+	o = text(scr, &font_small, s);
+	lv_obj_set_pos(o, PAD, 16);
 }
 
 static void rebuild(void)
@@ -935,16 +1673,21 @@ static void rebuild(void)
 	snprintf(want, sizeof(want), "%s", focus_id);
 	lv_group_remove_all_objs(group);
 	lv_obj_clean(scr);
-	keyboard = pass_label = NULL;
+	keyboard = typed_label = NULL;
 	nrows = 0;
 
 	if (page != P_BUSY)
 		build_status(scr, w);
-	top = page == P_HOME ? 312 : STATUS_H + 104;
+	top = STATUS_H + 104;
 	if (pages[page].title) {
-		o = text(scr, &font_title, pages[page].title);
+		o = text(scr, &font_title, pages[page].title_now
+						   ? pages[page].title_now()
+						   : pages[page].title);
+		lv_label_set_long_mode(o, LV_LABEL_LONG_MODE_DOTS);
+		lv_obj_set_size(o, w - 2 * PAD,
+				lv_font_get_line_height(&font_title));
 		lv_obj_set_pos(o, PAD, STATUS_H + 24);
-		line(scr, PAD, top - 8, w - 2 * PAD, 3);
+		line(scr, PAD, top - 8, w - 2 * PAD, 6);
 	}
 	hint = text(scr, &font_small, "");
 	lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -14);
@@ -961,8 +1704,10 @@ static void rebuild(void)
 	lv_obj_update_layout(scr);
 	pages[page].build();
 	lv_obj_update_layout(scr);
+	if (page == P_HOME) /* the shelf keeps its own place */
+		return;
 
-	if (page == P_PASS) {
+	if (page == P_TYPE) {
 		if (key != LV_BUTTONMATRIX_BUTTON_NONE)
 			lv_buttonmatrix_set_selected_button(keyboard, key);
 		return;
@@ -976,12 +1721,29 @@ static void rebuild(void)
 static void go(enum page p)
 {
 	char here[16];
+	enum page old = page;
 
-	if (page == P_HOME)
-		strcpy(home_focus, focus_id);
+	if (page == P_MENU)
+		strcpy(menu_focus, focus_id);
 	focus_id[0] = 0;
-	if (p == P_HOME)
-		strcpy(focus_id, home_focus);
+	if (p == P_MENU && old != P_HOME)
+		strcpy(focus_id, menu_focus);
+	if (p == P_FILES && old == P_FILE)
+		strcpy(focus_id, strcmp(chosen_path, dir)
+					 ? file_id(base_name(chosen_path))
+					 : "this");
+	if (p == P_BT && old == P_BT_DEVICE)
+		snprintf(focus_id, sizeof(focus_id), "%s", bt_chosen.path);
+	if (p == P_FILES && old == P_MENU)
+		dir[0] = 0;
+	/* Past "Back", to what people come for. */
+	if (p == P_FILE)
+		strcpy(focus_id, kind_of(base_name(chosen_path)) == K_PAGE
+					 ? "open" : "read");
+	if (p == P_BT_DEVICE)
+		strcpy(focus_id, "do");
+	if (old == P_BT && p != P_BT && bt_status()->searching)
+		bt_search(0);
 	if (p == P_ZONE) {
 		snprintf(here, sizeof(here), "z%d", config.utc_offset_min);
 		strcpy(focus_id, here);
@@ -995,6 +1757,7 @@ static void go(enum page p)
 	app_new_screen();
 	if (p == P_WIFI)
 		wifi_scan();
+	bt_accept_requests(p == P_BT || p == P_BT_DEVICE || p == P_BT_ASK);
 }
 
 /* ---- events ---- */
@@ -1009,23 +1772,29 @@ void ui_action(enum action a)
 			go(P_POWER);
 		break;
 	case ACT_BACK:
-		if (page != P_HOME)
+		if (page == P_HOME)
+			go(P_MENU);
+		else if (page == P_FILES && dir[0])
+			dir_up();
+		else if (page == P_BT_ASK)
+			act_bt_answer((void *)0);
+		else
 			go(parent_of(page));
 		break;
 	case ACT_SELECT:
 		app_send_key(LV_KEY_ENTER);
 		break;
 	case ACT_PREV:
-		app_send_key(page == P_PASS ? LV_KEY_LEFT : LV_KEY_PREV);
+		app_send_key(page == P_TYPE ? LV_KEY_LEFT : LV_KEY_PREV);
 		break;
 	case ACT_NEXT:
-		app_send_key(page == P_PASS ? LV_KEY_RIGHT : LV_KEY_NEXT);
+		app_send_key(page == P_TYPE ? LV_KEY_RIGHT : LV_KEY_NEXT);
 		break;
 	case ACT_PREV_HELD:
-		app_send_key(page == P_PASS ? LV_KEY_UP : LV_KEY_PREV);
+		app_send_key(page == P_TYPE ? LV_KEY_UP : LV_KEY_PREV);
 		break;
 	case ACT_NEXT_HELD:
-		app_send_key(page == P_PASS ? LV_KEY_DOWN : LV_KEY_NEXT);
+		app_send_key(page == P_TYPE ? LV_KEY_DOWN : LV_KEY_NEXT);
 		break;
 	}
 }
@@ -1039,8 +1808,48 @@ static void every_minute(lv_timer_t *t)
 	lv_timer_set_period(t, 60000 - (now.tv_sec % 60) * 1000 -
 				       now.tv_nsec / 1000000 + 20);
 	input_rescan();
-	if (page != P_BUSY && page != P_PASS && page != P_WIFI)
+	if (page != P_BUSY && page != P_TYPE && page != P_WIFI)
 		rebuild();
+}
+
+/* Bluetooth: call after bt_process(). */
+void ui_bluetooth(void)
+{
+	const char *s;
+
+	if (page == P_BUSY || !bt_changed())
+		return;
+	if (bt_question()->kind && page != P_BT_ASK) {
+		asked_from = page == P_BT_DEVICE ? P_BT_DEVICE : P_BT;
+		go(P_BT_ASK);
+	} else if (!bt_question()->kind && page == P_BT_ASK) {
+		go(asked_from);
+	} else if (page == P_BT || page == P_BT_DEVICE || page == P_BT_ASK ||
+		   page == P_MENU) {
+		rebuild();
+	}
+	if ((s = bt_message()))
+		say(s);
+}
+
+static void check_job(void)
+{
+	static const char *const done[] = { "", "Copied", "Moved", "Deleted" };
+	static int last;
+	int e, percent;
+	enum files_job job = files_ended(&e);
+
+	if (job) {
+		shelf_refresh();
+		if (page == P_FILES)
+			rebuild();
+		if (page != P_BUSY)
+			say(e ? why(e) : done[job]);
+	} else if (files_running(&percent) && percent != last) {
+		last = percent;
+		if (page == P_FILES)
+			rebuild();
+	}
 }
 
 static void every_two_seconds(lv_timer_t *t)
@@ -1050,6 +1859,10 @@ static void every_two_seconds(lv_timer_t *t)
 	enum wifi_try r = wifi_connect_poll();
 
 	(void)t;
+	bt_poll();
+	check_job();
+	if (shelf_poll() && page == P_HOME)
+		rebuild();
 	if (r == TRY_OK)
 		say(wifi_not_saved ? "Connected, but it could not be saved"
 				   : "Connected");
@@ -1060,9 +1873,9 @@ static void every_two_seconds(lv_timer_t *t)
 
 	if (page == P_WIFI) {
 		rebuild();
-	} else if (page == P_HOME && (r == TRY_OK || r >= TRY_BAD_PASSWORD)) {
+	} else if (page == P_MENU && (r == TRY_OK || r >= TRY_BAD_PASSWORD)) {
 		rebuild();
-	} else if (page == P_HOME) {
+	} else if (page == P_HOME || page == P_MENU) {
 		/* Notice Wi-Fi coming and going without redrawing for every
 		 * change in signal. */
 		wifi_status(&w);
@@ -1078,7 +1891,7 @@ static void style_init(void)
 {
 	lv_style_init(&st_row);
 	lv_style_set_border_side(&st_row, LV_BORDER_SIDE_BOTTOM);
-	lv_style_set_border_width(&st_row, 1);
+	lv_style_set_border_width(&st_row, 2);
 	lv_style_set_border_color(&st_row, lv_color_black());
 	lv_style_init(&st_row_on);
 	lv_style_set_bg_color(&st_row_on, lv_color_black());
@@ -1110,6 +1923,9 @@ void ui_init(lv_indev_t *keys)
 	lv_timer_pause(notice_timer);
 	lv_timer_create(every_minute, 100, NULL);
 	lv_timer_create(every_two_seconds, 2000, NULL);
+	shelf_init(&(struct shelf_handler){ shelf_open, shelf_menu });
+	shelf_refresh();
+	bt_init();
 	page = P_HOME;
 	rebuild();
 }

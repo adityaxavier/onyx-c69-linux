@@ -5,7 +5,7 @@ ro_bad=0
 for d in /dev/mmcblk*; do
     [ -b "$d" ] && [ "$(blockdev --getro "$d")" != 1 ] && ro_bad=$((ro_bad + 1))
 done
-echo "C69HD live test 2, kernel $(uname -r), up $up s, restarts in $(( $(cat /run/deadline) - up )) s"
+echo "C69HD live test 3, kernel $(uname -r), up $up s, restarts in $(( $(cat /run/deadline) - up )) s"
 echo
 echo "Writable storage:  $ro_bad   (should be 0)"
 echo "SSH key:           $([ -s /root/.ssh/authorized_keys ] && echo added || echo 'not added yet')"
@@ -22,8 +22,8 @@ if [ -b /dev/mmcblk1 ]; then
 else
     echo "SD card:           none"
 fi
-for l in modem rmtfs tqftpserv dropbear; do
-    echo; echo "--- $l log"; tail -n 25 /run/$l.log 2>/dev/null
+for l in screentest modem rmtfs tqftpserv dropbear; do
+    echo; echo "--- $l log"; tail -n 90 /run/$l.log 2>/dev/null
 done
 echo; echo "--- kernel log"
 dmesg

@@ -1,54 +1,66 @@
 // SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
 /*
- * UNTESTED. Touch for the C69: add to dts/qcs2290-onyx-c69.dts and build with
- * CONFIG_TOUCHSCREEN_EDT_FT5X06=y (see touch.fragment).
+ * Touch for the C69. On a C69HD the driver finds the controller and reports
+ * touches; whether they match the picture is still being checked. Append to
+ * dts/qcs2290-onyx-c69.dts and build with touch.fragment.
  *
- * From docs/HARDWARE.md of the port: address 0x08, irq 80, reset 71,
- * vcc-ctrl 41, coordinates 1072x1448. Assumed here, to be checked against the
- * device's own dtbo first: reset is active low, vcc-ctrl is active high, and
- * the controller (id 0x5436) reports touches the way its FT5x06 relatives do.
- * If this unit has another controller, only this file changes: the dashboard
- * reads the coordinate range from the driver.
+ * Address, GPIOs, pull-ups, supply voltage and sensor size come from the stock
+ * device tree overlay (focaltech@08 in fragments 39, 48 and 49; 49 overrides
+ * the 1072x1448 of 48 with 1448x1072, because the sensor lies on its side like
+ * the panel). The axis flags follow from the panel scan order and from the
+ * recovery port, whose touch works with the same 270 degree turn. The result
+ * is 1072x1448 upright.
+ *
+ * The reset line, gpio71, is left out on purpose: it is active low and held
+ * high from boot, the controller already answers when Linux starts, and the
+ * stock tree allows it 480 ms to come up after a reset while this driver
+ * waits only 300. For the same reason its power is never switched off.
+ * Stock also feeds it from a 3.1 V supply behind PMIC gpio9, which is shared
+ * with USB and which nothing in the mainline tree changes.
  */
 / {
 	touch_vcc: regulator-touch-vcc {
 		compatible = "regulator-fixed";
 		regulator-name = "touch-vcc";
-		regulator-min-microvolt = <3000000>;
-		regulator-max-microvolt = <3000000>;
+		regulator-min-microvolt = <3100000>;
+		regulator-max-microvolt = <3100000>;
 		gpio = <&tlmm 41 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
+		regulator-boot-on;
+		regulator-always-on;
+		pinctrl-0 = <&touch_vcc_default>;
+		pinctrl-names = "default";
 	};
 };
 
 &i2c2 {
 	touchscreen@8 {
+		/* Chip id 0x54xx (0x5422 on a C69HD): no entry of its own, same 5-finger layout. */
 		compatible = "focaltech,ft5452";
 		reg = <0x08>;
 		interrupts-extended = <&tlmm 80 IRQ_TYPE_EDGE_FALLING>;
-		reset-gpios = <&tlmm 71 GPIO_ACTIVE_LOW>;
 		vcc-supply = <&touch_vcc>;
-		touchscreen-size-x = <1072>;
-		touchscreen-size-y = <1448>;
-		pinctrl-0 = <&touch_default>;
+		touchscreen-size-x = <1448>;
+		touchscreen-size-y = <1072>;
+		touchscreen-inverted-y;
+		touchscreen-swapped-x-y;
+		pinctrl-0 = <&touch_int_default>;
 		pinctrl-names = "default";
 	};
 };
 
 &tlmm {
-	touch_default: touch-default-state {
-		int-pins {
-			pins = "gpio80";
-			function = "gpio";
-			drive-strength = <2>;
-			bias-pull-up;
-		};
+	touch_vcc_default: touch-vcc-default-state {
+		pins = "gpio41";
+		function = "gpio";
+		drive-strength = <4>;
+		bias-pull-up;
+	};
 
-		reset-pins {
-			pins = "gpio71";
-			function = "gpio";
-			drive-strength = <2>;
-			bias-disable;
-		};
+	touch_int_default: touch-int-default-state {
+		pins = "gpio80";
+		function = "gpio";
+		drive-strength = <4>;
+		bias-pull-up;
 	};
 };

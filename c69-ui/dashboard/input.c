@@ -7,6 +7,9 @@
  *   page up / page down   previous / next; held: repeats
  *   centre                select; held: back
  *   power                 power menu
+ *
+ * Bluetooth keyboards and page turners work the same way: arrows or page keys
+ * move, Enter opens, Escape goes back.
  */
 #include <dirent.h>
 #include <errno.h>
@@ -53,6 +56,19 @@ static int has(const unsigned long *bits, int n)
 	int b = 8 * sizeof(long);
 
 	return (bits[n / b] >> (n % b)) & 1;
+}
+
+static int plain(int k)
+{
+	switch (k) {
+	case KEY_UP:
+	case KEY_LEFT: return KEY_PAGEUP;
+	case KEY_DOWN:
+	case KEY_RIGHT:
+	case KEY_SPACE: return KEY_PAGEDOWN;
+	case KEY_KPENTER: return KEY_ENTER;
+	default: return k;
+	}
 }
 
 static int is_nav_key(int k)
@@ -180,6 +196,9 @@ static int is_centre(int k)
 
 static void key(int code, int value)
 {
+	if (code == KEY_ESC && value == 1)
+		on.action(ACT_BACK);
+	code = plain(code);
 	if (!is_nav_key(code) || value == 2) /* we do our own repeat */
 		return;
 	if (value) {

@@ -4,15 +4,19 @@
 #include "input.h"
 #include "lvgl.h"
 
+enum app { APP_READER, APP_BROWSER };
+
 /* ui.c */
 void ui_init(lv_indev_t *keys);
 void ui_action(enum action a);
-void ui_reader_closed(int status);
+void ui_app_closed(enum app a, int status);
+void ui_bluetooth(void);
 
 /* main.c */
 void app_new_screen(void);
 void app_clean_screen(void);
 void app_finish_drawing(void);
-int app_start_reader(void);
+/* path may be NULL. The app is in front until it exits. */
+int app_start(enum app a, const char *path);
 void app_send_key(uint32_t key);
 #endif

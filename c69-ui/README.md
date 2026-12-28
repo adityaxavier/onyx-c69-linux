@@ -12,7 +12,7 @@ natively and as the ARM build under emulation.
 | Part | What it does |
 | --- | --- |
 | `c69-epdd` | The only program that touches the panel. Apps draw 8-bit grey into shared memory and ask for a refresh; the app that connected last is on screen, and the one below returns when it exits. |
-| `c69-dashboard` | Home, Wi-Fi (join, forget, password entry), storage and SD card, battery, settings, power. |
+| `c69-dashboard` | The library as a shelf of covers, and a menu with files, web browser, Wi-Fi, Bluetooth, storage, battery, settings and power. |
 | `libc69epd.so`, `include/c69_epd.h` | For other apps. The header describes the protocol. |
 | `c69-epdctl` | `clear`, `pattern` and `show FILE.pgm`, for testing the panel alone. |
 
@@ -20,8 +20,28 @@ natively and as the ARM build under emulation.
 
 Page up and page down move, the centre button opens, holding it goes back, and
 power opens the power menu. On the keyboard, holding a page button moves up or
-down a row. Touch works too as soon as the kernel has a driver for it;
-`kernel/touch.dtsi` is an untested start.
+down a row. Touch works too once the kernel has a driver for it: include
+`kernel/touch.dtsi` in the device tree and merge `kernel/touch.fragment`. The
+values come from the stock firmware's device tree. On a C69HD touches arrive;
+whether they match the picture is still being checked.
+`c69-touch-test` checks touch over SSH and needs no working screen.
+Bluetooth keyboards and page turners work like the buttons.
+
+## Files
+
+The Files screen opens books and pictures in the reader and web pages in the
+browser. It copies, moves, renames and deletes, but only in `/root` ("My
+files", `home=` in `/etc/c69/dashboard.conf`) and on the SD card. The rest of
+the system can only be looked at.
+
+## Bluetooth
+
+It uses BlueZ. The kernel needs `kernel/bluetooth.dtsi` and
+`kernel/bluetooth.fragment`, and `/lib/firmware/qca/` needs `cmbtfw12.tlv`,
+`cmbtfw13.tlv` and `cmnv1*.bin` from linux-firmware. Not yet tried on a reader.
+If the chip has no address of its own, the dashboard makes one up once and keeps
+it in `/etc/c69/bt-address`. There is no sound system, so headphones and
+speakers have nothing to play.
 
 ## Install
 
@@ -41,7 +61,15 @@ one the port uses.
 
 ## Build
 
-LVGL v9.6.1 next to this folder, then:
+LVGL v9.6.1 and dbus 1.14 (only its library) next to this folder. For dbus, in
+an empty build folder per target, `CC` and `--host` as below for the reader:
+
+    ../dbus-1.14.10/configure --disable-shared --enable-static --disable-tests \
+        --disable-systemd --without-x EXPAT_CFLAGS=' ' EXPAT_LIBS=' '
+    make -C dbus libdbus-1.la
+
+Then, with `DBUS=` the build folder and `DBUS_SRC=` the source folder added to
+each `make`:
 
     make LVGL=../lvgl                 # native, for the simulator
     make check LVGL=../lvgl           # tests
@@ -73,4 +101,4 @@ the real speed. `C69_EPD_SIM_FAST=1` removes the waiting.
 ## Licence
 
 GPL-2.0-only; the panel timing comes from the port, which is GPL-2.0. LVGL is
-MIT. The Inter and Font Awesome fonts are under the SIL Open Font License 1.1.
+MIT, libdbus is GPL-2.0-or-later (or AFL-2.1). The Inter and Font Awesome fonts are under the SIL Open Font License 1.1.

@@ -1,0 +1,242 @@
+diff -ru a/drivers/gpu/drm/panel/panel-onyx-c69-stub.c b/drivers/gpu/drm/panel/panel-onyx-c69-stub.c
+--- a/drivers/gpu/drm/panel/panel-onyx-c69-stub.c	2026-12-28 10:21:45.472119124 +0000
++++ b/drivers/gpu/drm/panel/panel-onyx-c69-stub.c	2026-12-28 10:21:45.511141423 +0000
+@@ -15,6 +15,7 @@
+ #include <linux/delay.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/workqueue.h>
+@@ -37,15 +38,54 @@
+ 	struct regulator *vdd1v8;
+ 	bool vdd1v8_enabled;
+ 	struct delayed_work resync_work;
++	struct mutex resync_lock;	/* resync only while the link is up */
++	bool enabled;
++	unsigned int resyncs;		/* since the last wake */
+ };
+ 
++static int onyx_c69_stub_resync(struct onyx_c69_stub *ctx)
++{
++	int ret = -EAGAIN;
++
++	mutex_lock(&ctx->resync_lock);
++	if (ctx->enabled && ctx->dsi->host) {
++		msm_dsi_host_c69_resync(ctx->dsi->host);
++		ctx->resyncs++;
++		ret = 0;
++	}
++	mutex_unlock(&ctx->resync_lock);
++	return ret;
++}
++
++/* Read: "<link enabled> <resyncs since the last wake>". Write: resync now. */
++static ssize_t resync_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct onyx_c69_stub *ctx = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%d %u\n", ctx->enabled, ctx->resyncs);
++}
++
++static ssize_t resync_store(struct device *dev, struct device_attribute *attr,
++			    const char *buf, size_t count)
++{
++	int ret = onyx_c69_stub_resync(dev_get_drvdata(dev));
++
++	return ret ? ret : count;
++}
++static DEVICE_ATTR_RW(resync);
++
++static struct attribute *onyx_c69_stub_attrs[] = {
++	&dev_attr_resync.attr,
++	NULL
++};
++ATTRIBUTE_GROUPS(onyx_c69_stub);
++
+ static void onyx_c69_stub_resync_work(struct work_struct *work)
+ {
+ 	struct onyx_c69_stub *ctx =
+ 		container_of(to_delayed_work(work), struct onyx_c69_stub, resync_work);
+ 
+-	if (ctx->dsi && ctx->dsi->host)
+-		msm_dsi_host_c69_resync(ctx->dsi->host);
++	onyx_c69_stub_resync(ctx);
+ }
+ 
+ static inline struct onyx_c69_stub *to_onyx_c69_stub(struct drm_panel *panel)
+@@ -134,6 +174,11 @@
+ {
+ 	struct onyx_c69_stub *ctx = to_onyx_c69_stub(panel);
+ 
++	mutex_lock(&ctx->resync_lock);
++	ctx->enabled = true;
++	ctx->resyncs = 0;
++	mutex_unlock(&ctx->resync_lock);
++
+ 	/* Allow DPU INTF1 and HS video to settle, then resync DSI0 once for MXO4300 */
+ 	schedule_delayed_work(&ctx->resync_work, msecs_to_jiffies(200));
+ 	return 0;
+@@ -143,6 +188,9 @@
+ {
+ 	struct onyx_c69_stub *ctx = to_onyx_c69_stub(panel);
+ 
++	mutex_lock(&ctx->resync_lock);
++	ctx->enabled = false;
++	mutex_unlock(&ctx->resync_lock);
+ 	cancel_delayed_work_sync(&ctx->resync_work);
+ 	return 0;
+ }
+@@ -201,6 +249,7 @@
+ 		return PTR_ERR(ctx);
+ 
+ 	ctx->dsi = dsi;
++	mutex_init(&ctx->resync_lock);
+ 	INIT_DELAYED_WORK(&ctx->resync_work, onyx_c69_stub_resync_work);
+ 	ctx->reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_LOW);
+ 	if (IS_ERR(ctx->reset_gpio))
+@@ -277,6 +326,7 @@
+ 	.driver = {
+ 		.name = "panel-onyx-c69-stub",
+ 		.of_match_table = onyx_c69_stub_of_match,
++		.dev_groups = onyx_c69_stub_groups,
+ 	},
+ };
+ module_mipi_dsi_driver(onyx_c69_stub_driver);
+diff -ru a/drivers/misc/onyx-c69-tps6518x.c b/drivers/misc/onyx-c69-tps6518x.c
+--- a/drivers/misc/onyx-c69-tps6518x.c	2026-12-28 10:21:45.470781376 +0000
++++ b/drivers/misc/onyx-c69-tps6518x.c	2026-12-28 10:21:45.510982848 +0000
+@@ -7,6 +7,9 @@
+  * and 99 (v3p3). Exposes an exclusive misc device /dev/tps6518x:
+  *   - write "1": run verified TPS6518x HV-on sequence, require
+  *                pwrgood == 1 && reg0x0f == 0xfa, arm 5 s max-on timer.
++ *   - write "p": switch on only the panel's 3.3 V logic supply (V3P3), so
++ *                the FPGA can be released with the panel powered. A later "1"
++ *                keeps it on. The same 5 s timer switches it off.
+  *   - write "0": run clean HV-off sequence.
+  *   - read:      report live active/rev/vcom/reg01/reg0f/pg/timeouts.
+  *
+@@ -60,6 +63,7 @@
+ 	struct delayed_work timeout_work;
+ 	atomic_t opened;
+ 	bool active;
++	bool prepped;		/* V3P3 on, HV still off */
+ 	u8 revid;
+ 	u8 vcom1;
+ 	u32 timeouts;
+@@ -105,7 +109,7 @@
+ 
+ static void tps_hv_off_locked(struct onyx_tps *tps, bool force_i2c)
+ {
+-	if (!tps->active && !force_i2c)
++	if (!tps->active && !tps->prepped && !force_i2c)
+ 		return;
+ 
+ 	gpiod_set_value_cansleep(tps->vcom_ctrl_gpio, 0);
+@@ -119,6 +123,7 @@
+ 	gpiod_set_value_cansleep(tps->wakeup_gpio, 0);
+ 	tps_bus_release(tps);
+ 	tps->active = false;
++	tps->prepped = false;
+ }
+ 
+ static void tps_hv_off(struct onyx_tps *tps, bool force_i2c)
+@@ -130,6 +135,38 @@
+ 	mutex_unlock(&tps->lock);
+ }
+ 
++/* Panel logic supply only: the high-voltage enable bits stay clear. */
++static int tps_prep_locked(struct onyx_tps *tps)
++{
++	u8 rev = 0;
++	int ret;
++
++	if (tps->active || tps->prepped)
++		return 0;
++
++	gpiod_set_value_cansleep(tps->vcom_ctrl_gpio, 0);
++	gpiod_set_value_cansleep(tps->v3p3_gpio, 0);
++	tps_bus_hold(tps);
++	gpiod_set_value_cansleep(tps->wakeup_gpio, 1);
++	msleep(5);
++
++	ret = tps_rd(tps, TPS6518X_REG_REVID, &rev);
++	if (!ret && rev != TPS6518X_EXPECTED_REVID)
++		ret = -ENODEV;
++	if (!ret)
++		ret = tps_wr(tps, TPS6518X_REG_ENABLE, 0x20);
++	if (ret) {
++		tps_hv_off_locked(tps, true);
++		return ret;
++	}
++	msleep(5);
++	gpiod_set_value_cansleep(tps->v3p3_gpio, 1);
++	tps->prepped = true;
++	mod_delayed_work(system_wq, &tps->timeout_work,
++			 msecs_to_jiffies(TPS6518X_MAX_ON_MS));
++	return 0;
++}
++
+ static int tps_hv_on_locked(struct onyx_tps *tps)
+ {
+ 	u8 rev = 0, vc = 0, pg = 0;
+@@ -143,7 +180,8 @@
+ 	}
+ 
+ 	gpiod_set_value_cansleep(tps->vcom_ctrl_gpio, 0);
+-	gpiod_set_value_cansleep(tps->v3p3_gpio, 0);
++	if (!tps->prepped)
++		gpiod_set_value_cansleep(tps->v3p3_gpio, 0);
+ 	tps_bus_hold(tps);
+ 	gpiod_set_value_cansleep(tps->wakeup_gpio, 1);
+ 	msleep(5);
+@@ -193,8 +231,8 @@
+ 			continue;
+ 		if (gpio_pg == 1 && pg == TPS6518X_EXPECTED_PG) {
+ 			gpiod_set_value_cansleep(tps->vcom_ctrl_gpio, 1);
+-			schedule_delayed_work(&tps->timeout_work,
+-					      msecs_to_jiffies(TPS6518X_MAX_ON_MS));
++			mod_delayed_work(system_wq, &tps->timeout_work,
++					 msecs_to_jiffies(TPS6518X_MAX_ON_MS));
+ 			return 0;
+ 		}
+ 	}
+@@ -214,7 +252,7 @@
+ 		container_of(to_delayed_work(work), struct onyx_tps, timeout_work);
+ 
+ 	mutex_lock(&tps->lock);
+-	if (tps->active) {
++	if (tps->active || tps->prepped) {
+ 		tps->timeouts++;
+ 		dev_warn(tps->dev, "HV max-on timeout (%u ms) — forcing shutoff\n",
+ 			 TPS6518X_MAX_ON_MS);
+@@ -254,7 +292,7 @@
+ 	char out[128];
+ 
+ 	mutex_lock(&tps->lock);
+-	if (!tps->active) {
++	if (!tps->active && !tps->prepped) {
+ 		tps_bus_hold(tps);
+ 		gpiod_set_value_cansleep(tps->wakeup_gpio, 1);
+ 		usleep_range(1000, 2000);
+@@ -262,7 +300,7 @@
+ 	tps_rd(tps, TPS6518X_REG_ENABLE, &reg01);
+ 	tps_rd(tps, TPS6518X_REG_PG, &reg0f);
+ 	pg = gpiod_get_value_cansleep(tps->pwrgood_gpio);
+-	if (!tps->active) {
++	if (!tps->active && !tps->prepped) {
+ 		gpiod_set_value_cansleep(tps->wakeup_gpio, 0);
+ 		tps_bus_release(tps);
+ 	}
+@@ -292,6 +330,10 @@
+ 		mutex_lock(&tps->lock);
+ 		ret = tps_hv_on_locked(tps);
+ 		mutex_unlock(&tps->lock);
++	} else if (kbuf[0] == 'p') {
++		mutex_lock(&tps->lock);
++		ret = tps_prep_locked(tps);
++		mutex_unlock(&tps->lock);
+ 	} else if (kbuf[0] == '0') {
+ 		tps_hv_off(tps, true);
+ 	} else {

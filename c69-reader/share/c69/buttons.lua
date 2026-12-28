@@ -6,8 +6,8 @@
 --   page keys     turn the page        move to the previous / next item
 --     held        keep turning         previous / next page of the list
 --   centre        top menu             select
---     held        font & layout panel  back
---   both page     (turns the page)     menu
+--     held        font & layout panel  back    (a picture: close it)
+--   both page     close the book       menu
 local Event = require("ui/event")
 local Key = require("device/key")
 
@@ -95,6 +95,14 @@ function Buttons:attach(input)
             down[ev.code] = state
             if a.other and state.reader then
                 state.direct = true
+                -- The first of the two turned a page, this one turns it back.
+                if down[a.other] and down[a.other].direct then
+                    UIManager:scheduleIn(0.1, function()
+                        if topWidget().name == "ReaderUI" then
+                            UIManager:broadcastEvent(Event:new("Home"))
+                        end
+                    end)
+                end
                 return self.original(this, ev)
             end
             local other = a.other and down[a.other]
@@ -109,6 +117,10 @@ function Buttons:attach(input)
                 state.used = true
                 local action = a.hold
                 if state.reader then
+                    local doc = topWidget().document
+                    if a.reader_hold and doc and require("c69/fromshelf").isPicture(doc.file) then
+                        return UIManager:broadcastEvent(Event:new("Home"))
+                    end
                     action = a.reader_hold
                 elseif a.keyboard_hold and topWidget().name == "VirtualKeyboard" then
                     action = a.keyboard_hold
@@ -133,6 +145,13 @@ function Buttons:attach(input)
     self.original = input.handleKeyBoardEv
     input.handleKeyBoardEv = handle
     self.reset = function() down = {} end
+    -- While a file opens no keys get here, releases neither. Forget what was
+    -- down, or the next key would count as the second of two.
+    local inhibit = input.inhibitInput
+    function input.inhibitInput(...)
+        down = {}
+        return inhibit(...)
+    end
 end
 
 return Buttons

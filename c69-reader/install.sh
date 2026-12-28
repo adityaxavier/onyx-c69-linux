@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 apk add koreader
 install -d /usr/local/bin /usr/local/share/c69-reader/c69
 install -m 755 bin/c69-reader /usr/local/bin/c69-reader
-install -m 644 share/launch.lua /usr/local/share/c69-reader/
+install -m 644 share/launch.lua share/index.lua /usr/local/share/c69-reader/
 install -m 644 share/c69/*.lua /usr/local/share/c69-reader/c69/
 [ -e /etc/c69-reader.conf ] || install -m 644 c69-reader.conf /etc/c69-reader.conf
 mkdir -p /root/Books

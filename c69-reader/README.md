@@ -10,6 +10,8 @@ Alpine's unmodified `koreader` package and adds what that lacks for this device:
 | `share/c69/framebuffer.lua` | Draws through `c69-epdd` (protocol: `c69_epd.h`, version 1). |
 | `share/c69/evdev.lua` | Reads keys and touch. Finds devices by what they can do, not by number. |
 | `share/c69/buttons.lua` | Makes all of KOReader usable with three keys. |
+| `share/index.lua` | `c69-reader --index`: finds the files and draws their covers for the dashboard's Shelf. |
+| `share/c69/fromshelf.lua` | For a file opened from the Shelf: closing it ends the reader, and page keys go to the next picture. |
 | `share/c69/docsettings.lua` | Opens pictures and comics one whole page at a time. |
 | `share/c69/powerd.lua` | Battery level, from the voltage: the kernel has no fuel gauge yet. |
 
@@ -24,6 +26,10 @@ Enable that in `/etc/apk/repositories`, then, as root on the device:
 
 EPUB, PDF, comics (CBZ) and pictures (PNG, JPG, GIF, WebP, TIFF) are tested.
 
+The Shelf in c69-ui runs `c69-reader --index` by itself. It looks in the Books
+folder and in `C69_SHELF_DIRS` (default `/mnt/sd`, several separated by `:`) and
+keeps covers in `/var/cache/c69-shelf`.
+
 `c69-epdd` (from c69-ui) must be running. Settings: `/etc/c69-reader.conf`.
 On SIGTERM the reader saves the reading position and exits. Books, by default, are in `/root/Books`; KOReader's own data is in
 `/root/.config/koreader`.
@@ -35,8 +41,8 @@ On SIGTERM the reader saves the reading position and exits. Books, by default, a
 | Page up / down | turn the page | previous / next item |
 | ... held | keeps turning, if the kernel repeats keys | previous / next page of a list; up / down on the keyboard |
 | Centre | menu | select |
-| ... held | font and layout panel | back; in the book list: exit |
-| Both page keys | | menu |
+| ... held | font and layout panel; a picture: close it | back; in the book list: exit |
+| Both page keys | close the book, back to the Shelf | menu |
 | Power | sleep / wake | sleep / wake |
 | ... held 3 s | power off | power off |
 
@@ -53,8 +59,8 @@ Linux release from GitHub unpacked somewhere:
     KOREADER_DIR=.../lib/koreader tests/run.py --runner "qemu-aarch64 -L /usr/aarch64-linux-gnu"
 
 Add `--epdd .../c69-ui/sim-x86_64/c69-epdd` for the real display service in its
-simulator mode, and `--dashboard .../c69-dashboard` to also go from the real
-dashboard into the reader and back.
+simulator mode, and `--dashboard .../c69-dashboard` to also open a
+book from the real dashboard's Shelf and come back.
 
 ## Not verified
 

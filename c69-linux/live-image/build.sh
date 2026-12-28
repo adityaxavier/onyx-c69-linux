@@ -31,10 +31,16 @@ cp -L "$(find "$D" -name ld-linux-aarch64.so.1 | head -1)" "$R/lib/"
 cp "$D"/lib/firmware/regulatory.db* "$R/lib/firmware/" 2>/dev/null || cp "$D"/usr/lib/firmware/regulatory.db* "$R/lib/firmware/"
 curl -fsSL -o "$R/lib/firmware/ath10k/WCN3990/hw1.0/firmware-5.bin" \
     https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/ath10k/WCN3990/hw1.0/qcm2290/firmware-5.bin
-aarch64-linux-gnu-gcc -O2 -static -s -o "$R/sbin/eink_dashboard" "$W/port/scripts/eink_dashboard.c" 2>/dev/null
+# One program for both: called as eink_dashboard it runs the port's program unchanged.
+aarch64-linux-gnu-gcc -O2 -static -s -I"$W/port/scripts" -o "$R/sbin/c69-screentest" "$HERE/src/screentest.c" 2>/dev/null
+ln -s c69-screentest "$R/sbin/eink_dashboard"
 aarch64-linux-gnu-gcc -O2 -static -s -o "$R/sbin/rb_bl" "$W/port/scripts/rb_bl.c"
+# Touch driver entry and test program from the dashboard.
+UI=$HERE/../../c69-ui/kernel
+cp "$UI/bin/c69-touch-test" "$R/sbin/touch-test"
 # /mnt/project-files keeps no permission bits.
 find "$R" -type d -exec chmod 755 {} +; find "$R" -type f -exec chmod 644 {} +
 chmod 755 "$R/init" "$R"/bin/* "$R"/sbin/* "$R"/lib/ld-linux* "$R"/www/cgi-bin/* "$R/etc/udhcpc.sh"; chmod 600 "$R/etc/shadow"
 echo 'nod /dev/console 0600 0 0 c 5 1' > "$W/dev.list"
-INITRAMFS="$R $W/dev.list" OUT="$W/c69-live.img" bash "$HERE/../test-image/build.sh" "$W"
+DTS_APPEND="$UI/touch.dtsi" CONFIG_FRAGMENT="$UI/touch.fragment" \
+KERNEL_PATCHES="$HERE/kernel/c69-screentest.patch" INITRAMFS="$R $W/dev.list" OUT="$W/c69-live.img" bash "$HERE/../test-image/build.sh" "$W"

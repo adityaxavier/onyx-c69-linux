@@ -26,6 +26,8 @@ struct battery {
 };
 void sys_battery(struct battery *b);
 
+#define SD_MOUNT "/mnt/sd"
+
 struct volume {
 	char title[48];
 	char device[64];
@@ -44,6 +46,8 @@ struct config {
 	int clock_24h;
 	int full_every;   /* screens between full refreshes, 0 = never */
 	char reader[256];
+	char browser[256];
+	char home[256];   /* the person's own files */
 };
 extern struct config config;
 void config_load(void);

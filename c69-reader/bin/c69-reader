@@ -1,6 +1,7 @@
 #!/bin/sh
 # Ebook reader for the C69: KOReader drawing through c69-epdd.
 # Usage: c69-reader [book or folder]
+#        c69-reader --index    update the covers for the dashboard's Shelf
 # Settings are read from /etc/c69-reader.conf (shell syntax), see README.md.
 
 [ -r /etc/c69-reader.conf ] && . /etc/c69-reader.conf
@@ -21,6 +22,26 @@ if [ ! -x "$koreader/luajit" ]; then
     exit 127
 fi
 mkdir -p "$C69_BOOKS" "${KO_HOME:-$HOME/.config}"
+
+if [ "$1" = --index ]; then
+    cd "$koreader" || exit 1
+    export C69_SHELF C69_SHELF_DIRS
+    [ -n "$C69_SHELF" ] || unset C69_SHELF
+    [ -n "$C69_SHELF_DIRS" ] || unset C69_SHELF_DIRS
+    # Above 128 it was a crash or a signal. A crash is worth another go, which
+    # skips the file that caused it; after TERM the dashboard wants quiet.
+    pid=
+    trap 'kill -TERM $pid 2>/dev/null; exit 0' TERM INT HUP
+    tries=0
+    while :; do
+        ./luajit "$share/index.lua" &
+        pid=$!
+        wait $pid
+        status=$?
+        tries=$((tries + 1))
+        [ $status -gt 128 ] && [ $tries -lt 20 ] || exit $status
+    done
+fi
 
 # KOReader runs from its own directory, so make the argument absolute.
 if [ $# -gt 0 ]; then
