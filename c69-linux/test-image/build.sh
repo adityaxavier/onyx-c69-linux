@@ -41,7 +41,7 @@ cp "$W/port/patches/onyx-c69-smblite-chg.c" drivers/power/supply/
 for p in ${KERNEL_PATCHES:-}; do patch -s -p1 < "$p"; done
 # Never look for an installed system on the reader's storage.
 sed 's/ root=PARTLABEL=userdata//' "$W/port/dts/qcs2290-onyx-c69.dts" > arch/arm64/boot/dts/qcom/qcs2290-onyx-c69.dts
-[ -z "${DTS_APPEND:-}" ] || cat "$DTS_APPEND" >> arch/arm64/boot/dts/qcom/qcs2290-onyx-c69.dts
+[ -z "${DTS_APPEND:-}" ] || cat $DTS_APPEND >> arch/arm64/boot/dts/qcom/qcs2290-onyx-c69.dts
 if grep -q "root=" arch/arm64/boot/dts/qcom/qcs2290-onyx-c69.dts; then echo "root= still set"; exit 1; fi
 
 cat > "$W/initramfs.list" <<L
@@ -55,12 +55,15 @@ file /etc/udhcpd.conf $HERE/udhcpd.conf 0644 0 0
 L
 [ -f .config ] || make -s defconfig
 F=$W/port/scripts
-scripts/kconfig/merge_config.sh -m .config "$F"/c69_{lean,mainline,wifi,drm}.fragment ${CONFIG_FRAGMENT:-} >/dev/null 2>&1
+scripts/kconfig/merge_config.sh -m .config "$F"/c69_{lean,mainline,wifi,drm}.fragment >/dev/null 2>&1
+# With TRIM_MODULES, only modules that CONFIG_FRAGMENT asks for are built.
+[ -z "${TRIM_MODULES:-}" ] || sed -i 's/^\(CONFIG_[A-Z0-9_]*\)=m$/# \1 is not set/' .config
+[ -z "${CONFIG_FRAGMENT:-}" ] || scripts/kconfig/merge_config.sh -m .config $CONFIG_FRAGMENT >/dev/null 2>&1
 scripts/config --set-str INITRAMFS_SOURCE "${INITRAMFS:-$W/initramfs.list}" --set-val INITRAMFS_ROOT_UID "$(id -u)" --set-val INITRAMFS_ROOT_GID "$(id -g)"
 # xz keeps the kernel plus this system inside the memory the shim announces.
 scripts/config -d INITRAMFS_COMPRESSION_GZIP -e INITRAMFS_COMPRESSION_XZ
 make -s olddefconfig
-make -j"$(nproc)" Image qcom/qcs2290-onyx-c69.dtb > "$W/kernel-build.log" 2>&1
+make -j"$(nproc)" Image ${TRIM_MODULES:+modules} qcom/qcs2290-onyx-c69.dtb > "$W/kernel-build.log" 2>&1
 
 bash "$HERE/pack.sh" "$K/arch/arm64/boot/Image" "$K/arch/arm64/boot/dts/qcom/qcs2290-onyx-c69.dtb" \
     "$W/port/scripts/dtb_shim.S" "$W/vendor/prebuilt/dtb.img" "${OUT:-$W/c69-test.img}"

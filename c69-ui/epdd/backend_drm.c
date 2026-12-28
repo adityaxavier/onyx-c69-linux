@@ -10,11 +10,13 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <glob.h>
 #include <poll.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <drm/drm.h>
@@ -26,7 +28,9 @@
 #define DRM_PATH "/dev/dri/card0"
 #define TPS_PATH "/dev/tps6518x"
 #define BLANK_PATH "/sys/class/graphics/fb0/blank"
+#define RESYNC_GLOB "/sys/bus/mipi-dsi/devices/*/resync"
 #define WAKE_MS 350 /* FPGA start plus the kernel's 200 ms DSI resync */
+#define RESYNC_MAX_MS 1500
 
 struct dumb {
 	uint32_t handle, fb_id, pitch;
@@ -57,6 +61,44 @@ static int blank(const char *val)
 		ret = fail("fb0/blank");
 	close(fd);
 	return ret;
+}
+
+/*
+ * The FPGA sometimes misses the video link at start-up, so newer kernels reset
+ * the link twice after every wake. A reset must not land in a refresh, so wait
+ * until both are over. The file reads "<link on> <resets since the wake>".
+ * If they never come, draw anyway: the picture may still work.
+ */
+static void wait_for_link(void)
+{
+	struct timespec t0, t;
+	glob_t g;
+	long ms = 0;
+
+	if (glob(RESYNC_GLOB, 0, NULL, &g)) {
+		usleep(WAKE_MS * 1000);
+		return;
+	}
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	while (ms < RESYNC_MAX_MS) {
+		int on = 0, resets = 0;
+		FILE *f = fopen(g.gl_pathv[0], "re");
+
+		if (f) {
+			if (fscanf(f, "%d %d", &on, &resets) != 2)
+				on = 0;
+			fclose(f);
+		}
+		if (on && resets >= 2)
+			break;
+		usleep(20000);
+		clock_gettime(CLOCK_MONOTONIC, &t);
+		ms = (t.tv_sec - t0.tv_sec) * 1000 +
+		     (t.tv_nsec - t0.tv_nsec) / 1000000;
+	}
+	if (ms >= RESYNC_MAX_MS)
+		fprintf(stderr, "epdd: the display link was not reset twice\n");
+	globfree(&g);
 }
 
 static int hv(int on)
@@ -197,7 +239,7 @@ static int drm_wake(void)
 	ret = blank("0");
 	if (ret)
 		return ret;
-	usleep(WAKE_MS * 1000);
+	wait_for_link();
 
 	tps_fd = open(TPS_PATH, O_RDWR | O_CLOEXEC);
 	if (tps_fd < 0) {

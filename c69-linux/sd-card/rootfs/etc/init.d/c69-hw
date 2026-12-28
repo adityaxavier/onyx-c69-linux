@@ -1,0 +1,25 @@
+#!/sbin/openrc-run
+description="USB cable network, Wi-Fi chip and charging limits of the C69"
+
+depend() {
+	need localmount c69-storage
+	after bootmisc modules networking
+	before dropbear chronyd c69-epdd
+}
+
+start() {
+	ebegin "Starting C69 hardware"
+	start-stop-daemon -S -b -m -p /run/c69-usb.pid -x /usr/local/sbin/c69-usb
+	start-stop-daemon -S -b -m -p /run/c69-wifi.pid -x /usr/local/sbin/c69-wifi
+	if [ -e /sys/class/power_supply/onyx-c69-charger/charging_enabled ]; then
+		start-stop-daemon -S -b -m -p /run/c69-charge.pid -x /usr/local/sbin/charge_hold.sh
+	fi
+	eend 0
+}
+
+stop() {
+	ebegin "Stopping C69 hardware"
+	start-stop-daemon -K -q -o -p /run/c69-charge.pid
+	start-stop-daemon -K -q -o -p /run/c69-usb.pid
+	eend 0
+}

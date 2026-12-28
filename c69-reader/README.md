@@ -1,7 +1,7 @@
 # c69-reader
 
 KOReader on the Onyx Boox C69HD under mainline Linux and Alpine. It uses
-Alpine's unmodified `koreader` package and adds what that lacks for this device:
+KOReader's own unmodified ARM64 release and adds what that lacks for this device:
 
 | File | Does |
 | --- | --- |
@@ -17,14 +17,21 @@ Alpine's unmodified `koreader` package and adds what that lacks for this device:
 
 ## Install
 
-Alpine 3.25 has KOReader 2026.07.2 for aarch64 in its community repository.
-Enable that in `/etc/apk/repositories`, then, as root on the device:
+The SD card image (`c69-linux/sd-card`) comes with everything. To update the
+reader on it, as root on the device:
 
     ./install.sh
     c69-reader                    # book list
     c69-reader /root/Books/x.epub # one book
 
 EPUB, PDF, comics (CBZ) and pictures (PNG, JPG, GIF, WebP, TIFF) are tested.
+
+**Do not use Alpine's `koreader` package.** It is compiled for the processor of
+Alpine's build server and stops with "Illegal instruction" on the C69's
+Cortex-A53. `install.sh` therefore gets KOReader's own release, if there is no
+working one in `/usr/lib/koreader` yet, and removes the package. The release
+needs glibc's libraries in `/lib/aarch64-linux-gnu`, next to Alpine's musl. The
+SD card image has them; `build-card.sh` there shows which.
 
 The Shelf in c69-ui runs `c69-reader --index` by itself. It looks in the Books
 folder and in `C69_SHELF_DIRS` (default `/mnt/sd`, several separated by `:`) and
@@ -56,7 +63,10 @@ simulated keys and touch. It needs python3 with numpy and Pillow, and KOReader's
 Linux release from GitHub unpacked somewhere:
 
     KOREADER_DIR=.../lib/koreader tests/run.py --shots /tmp/shots
-    KOREADER_DIR=.../lib/koreader tests/run.py --runner "qemu-aarch64 -L /usr/aarch64-linux-gnu"
+    KOREADER_DIR=.../lib/koreader tests/run.py --runner "qemu-aarch64 -cpu cortex-a53 -L /usr/aarch64-linux-gnu"
+
+Keep `-cpu cortex-a53`: the emulator's default processor hides programs that the
+C69 cannot run.
 
 Add `--epdd .../c69-ui/sim-x86_64/c69-epdd` for the real display service in its
 simulator mode, and `--dashboard .../c69-dashboard` to also open a
@@ -64,8 +74,7 @@ book from the real dashboard's Shelf and come back.
 
 ## Not verified
 
-Nothing here has run on a C69 yet, nor with Alpine's own (musl) build of
-KOReader. Tested with upstream's v2026.07.1 for x86-64 and ARM64 (emulated),
-which is the same commit as 2026.07.2.
+Nothing here has run on a C69 yet. Tested with KOReader v2026.07.1 for x86-64,
+and for ARM64 on an emulated Cortex-A53.
 
 License: AGPL-3.0-or-later, as KOReader.

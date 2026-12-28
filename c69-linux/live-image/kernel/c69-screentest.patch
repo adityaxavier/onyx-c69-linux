@@ -1,6 +1,6 @@
 diff -ru a/drivers/gpu/drm/panel/panel-onyx-c69-stub.c b/drivers/gpu/drm/panel/panel-onyx-c69-stub.c
 --- a/drivers/gpu/drm/panel/panel-onyx-c69-stub.c	2026-12-28 10:21:45.472119124 +0000
-+++ b/drivers/gpu/drm/panel/panel-onyx-c69-stub.c	2026-12-28 10:21:45.511141423 +0000
++++ b/drivers/gpu/drm/panel/panel-onyx-c69-stub.c	2026-12-28 10:51:48.985051557 +0000
 @@ -15,6 +15,7 @@
  #include <linux/delay.h>
  #include <linux/gpio/consumer.h>
@@ -106,7 +106,7 @@ diff -ru a/drivers/gpu/drm/panel/panel-onyx-c69-stub.c b/drivers/gpu/drm/panel/p
  module_mipi_dsi_driver(onyx_c69_stub_driver);
 diff -ru a/drivers/misc/onyx-c69-tps6518x.c b/drivers/misc/onyx-c69-tps6518x.c
 --- a/drivers/misc/onyx-c69-tps6518x.c	2026-12-28 10:21:45.470781376 +0000
-+++ b/drivers/misc/onyx-c69-tps6518x.c	2026-12-28 10:21:45.510982848 +0000
++++ b/drivers/misc/onyx-c69-tps6518x.c	2026-12-28 10:51:48.984801133 +0000
 @@ -7,6 +7,9 @@
   * and 99 (v3p3). Exposes an exclusive misc device /dev/tps6518x:
   *   - write "1": run verified TPS6518x HV-on sequence, require

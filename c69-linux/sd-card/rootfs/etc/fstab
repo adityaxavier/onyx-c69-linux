@@ -1,0 +1,5 @@
+LABEL=c69-root	/	ext4	rw,noatime,commit=60	0 0
+/dev/mmcblk1p2	/mnt/sd	vfat	rw,noatime,nosuid,nodev,noexec,utf8=1,shortname=mixed,nofail	0 0
+tmpfs	/tmp	tmpfs	nosuid,nodev,size=256m	0 0
+tmpfs	/var/log	tmpfs	nosuid,nodev,size=32m	0 0
+tmpfs	/dev/shm	tmpfs	nosuid,nodev,size=512m	0 0

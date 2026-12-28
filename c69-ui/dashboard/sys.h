@@ -33,6 +33,7 @@ struct volume {
 	char device[64];
 	char mount[256];  /* empty if not mounted */
 	int removable;
+	int with_system;  /* Linux runs from this card, so it stays in */
 	unsigned long long total, free;
 };
 int sys_volumes(struct volume *v, int max);

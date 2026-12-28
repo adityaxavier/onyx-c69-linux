@@ -1,0 +1,48 @@
+#!/bin/sh
+# Starts the processor that runs Wi-Fi, with firmware read from the reader's
+# own storage, then the programs that keep Wi-Fi connected. Log: /run/c69-wifi.log
+exec > /run/c69-wifi.log 2>&1
+part() {
+	for p in /sys/class/block/mmcblk0p*; do
+		if grep -qx "PARTNAME=$1" "$p/uevent"; then echo "/dev/${p##*/}"; return; fi
+	done
+}
+mkdir -p /dev/disk/by-partlabel /run/c69/modem /run/c69/cfg
+for n in modem_a onyxconfig modemst1 modemst2 fsg fsc; do
+	d=$(part $n)
+	[ -n "$d" ] || { echo "no partition $n"; exit 1; }
+	[ "$(blockdev --getro "$d")" = 1 ] || { echo "$n is writable, not starting"; exit 1; }
+	ln -sf "$d" /dev/disk/by-partlabel/$n
+done
+mount -t vfat -o ro "$(part modem_a)" /run/c69/modem || exit 1
+FW=/lib/firmware M=/run/c69/modem/image
+mkdir -p $FW/qcom/qcm2290 $FW/ath10k/WCN3990/hw1.0
+for f in $M/modem.*; do ln -sf "$f" $FW/qcom/qcm2290/; done
+for f in wlanmdsp.mbn bdwlan.bin; do ln -sf $M/$f $FW/qcom/qcm2290/$f; done
+ln -sf $M/bdwlan.bin $FW/ath10k/WCN3990/hw1.0/board.bin
+
+# -r: never writes to the partitions, not even through its own path.
+rmtfs -r -P > /run/rmtfs.log 2>&1 &
+tqftpserv > /run/tqftpserv.log 2>&1 &
+sleep 1
+R=/sys/class/remoteproc/remoteproc0/state
+[ "$(cat $R)" = running ] && { echo stop > $R; sleep 1; }
+echo start > $R
+echo "modem processor: $(cat $R)"
+n=0
+while [ ! -d /sys/class/net/wlan0 ] && [ $n -lt 60 ]; do sleep 0.5; n=$((n + 1)); done
+[ -d /sys/class/net/wlan0 ] || { echo "wlan0 did not appear"; exit 1; }
+
+# The reader's own MAC address. It is never printed.
+if mount -t ext4 -o ro,noload "$(part onyxconfig)" /run/c69/cfg; then
+	mac=$(tr -d '\r\n ' < /run/c69/cfg/mac_address)
+	umount /run/c69/cfg
+	echo "$mac" | grep -Eq '^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$' &&
+		ip link set wlan0 address "$mac" && echo "factory MAC set"
+fi
+ip link set wlan0 up && echo "wlan0 is up"
+iw dev wlan0 set power_save on
+mkdir -p /run/wpa_supplicant
+wpa_supplicant -B -i wlan0 -D nl80211 -c /etc/wpa_supplicant/wpa_supplicant.conf \
+	-P /run/wpa_supplicant.pid && echo "wpa_supplicant started"
+udhcpc -b -i wlan0 -p /run/udhcpc.pid

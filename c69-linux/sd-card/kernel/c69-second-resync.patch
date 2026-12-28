@@ -1,0 +1,39 @@
+diff -ru b/drivers/gpu/drm/panel/panel-onyx-c69-stub.c c/drivers/gpu/drm/panel/panel-onyx-c69-stub.c
+--- b/drivers/gpu/drm/panel/panel-onyx-c69-stub.c	2026-12-28 10:51:48.985051557 +0000
++++ c/drivers/gpu/drm/panel/panel-onyx-c69-stub.c	2026-12-28 10:51:48.969089721 +0000
+@@ -51,6 +51,13 @@
+ 	if (ctx->enabled && ctx->dsi->host) {
+ 		msm_dsi_host_c69_resync(ctx->dsi->host);
+ 		ctx->resyncs++;
++		/*
++		 * On some boots the FPGA stayed deaf after one reset although
++		 * every register looked right, so always do a second one.
++		 */
++		if (ctx->resyncs == 1)
++			schedule_delayed_work(&ctx->resync_work,
++					      msecs_to_jiffies(400));
+ 		ret = 0;
+ 	}
+ 	mutex_unlock(&ctx->resync_lock);
+diff -ru b/drivers/misc/onyx-c69-tps6518x.c c/drivers/misc/onyx-c69-tps6518x.c
+--- b/drivers/misc/onyx-c69-tps6518x.c	2026-12-28 10:51:48.984801133 +0000
++++ c/drivers/misc/onyx-c69-tps6518x.c	2026-12-28 10:51:48.969006301 +0000
+@@ -116,7 +116,8 @@
+ 	gpiod_set_value_cansleep(tps->v3p3_gpio, 0);
+ 	tps_bus_hold(tps);
+ 	gpiod_set_value_cansleep(tps->wakeup_gpio, 1);
+-	usleep_range(1000, 2000);
++	/* A sleeping chip did not always answer after 1 ms. */
++	msleep(5);
+ 	tps_wr(tps, TPS6518X_REG_ENABLE, 0x40);
+ 	msleep(30);
+ 	tps_wr(tps, TPS6518X_REG_ENABLE, 0x00);
+@@ -295,7 +296,7 @@
+ 	if (!tps->active && !tps->prepped) {
+ 		tps_bus_hold(tps);
+ 		gpiod_set_value_cansleep(tps->wakeup_gpio, 1);
+-		usleep_range(1000, 2000);
++		msleep(5);
+ 	}
+ 	tps_rd(tps, TPS6518X_REG_ENABLE, &reg01);
+ 	tps_rd(tps, TPS6518X_REG_PG, &reg0f);

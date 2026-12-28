@@ -1,0 +1,6 @@
+#!/bin/sh
+# Prints the name of an ext4 file system; this busybox has no blkid.
+[ -b "$1" ] || exit 1
+[ "$(dd if="$1" bs=1 skip=1080 count=2 2>/dev/null | od -An -tx1 | tr -d ' ')" = 53ef ] || exit 1
+dd if="$1" bs=1 skip=1144 count=16 2>/dev/null | tr -d '\000'
+echo

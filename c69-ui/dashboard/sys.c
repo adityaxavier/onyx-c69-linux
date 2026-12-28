@@ -9,6 +9,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/sysmacros.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -237,6 +238,33 @@ static void measure(struct volume *v)
 	}
 }
 
+/* The kernel may call the root filesystem /dev/root, so go by its number. */
+static int is_root(const char *disk, const char *part)
+{
+	char path[600], num[32], want[32], where[256];
+	struct stat st;
+
+	snprintf(path, sizeof(path), "/dev/%s", part);
+	if (find_mount(path, where, sizeof(where)) && !strcmp(where, "/"))
+		return 1;
+	if (sys_simulated() || stat("/", &st))
+		return 0;
+	snprintf(path, sizeof(path), "/sys/block/%s/%s/dev", disk,
+		 strcmp(disk, part) ? part : "");
+	snprintf(want, sizeof(want), "%u:%u", major(st.st_dev),
+		 minor(st.st_dev));
+	return !sys_read(path, num, sizeof(num)) && !strcmp(num, want);
+}
+
+static unsigned long long part_bytes(const char *disk, const char *part)
+{
+	char path[600], num[32];
+
+	snprintf(path, sizeof(path), "/sys/block/%s/%s/size", disk, part);
+	return sys_read(path, num, sizeof(num))
+		       ? 0 : strtoull(num, NULL, 10) * 512;
+}
+
 int sys_volumes(struct volume *v, int max)
 {
 	DIR *d;
@@ -255,8 +283,9 @@ int sys_volumes(struct volume *v, int max)
 	if (!d)
 		return n;
 	while (n < max && (e = readdir(d))) {
-		char path[512], type[16], part[300], num[32];
-		unsigned long long sectors = 0;
+		char path[512], type[16], part[300], pick[300] = "";
+		unsigned long long size = 0;
+		int system = 0, parts = 0;
 
 		if (strncmp(e->d_name, "mmcblk", 6) || strlen(e->d_name) > 12)
 			continue;
@@ -264,22 +293,41 @@ int sys_volumes(struct volume *v, int max)
 			 e->d_name);
 		if (sys_read(path, type, sizeof(type)) || strcmp(type, "SD"))
 			continue;
-		/* The first partition, or the whole card if it has none. */
-		snprintf(part, sizeof(part), "%sp1", e->d_name);
-		snprintf(path, sizeof(path), "/sys/block/%s/%s/size",
-			 e->d_name, part);
-		if (sys_read(path, num, sizeof(num))) {
-			snprintf(part, sizeof(part), "%s", e->d_name);
-			snprintf(path, sizeof(path), "/sys/block/%s/size",
-				 e->d_name);
-			sys_read(path, num, sizeof(num));
+		/* The first partition that Linux does not run from. */
+		for (int i = 1; i <= 8; i++) {
+			unsigned long long s;
+
+			snprintf(part, sizeof(part), "%sp%d", e->d_name, i);
+			s = part_bytes(e->d_name, part);
+			if (!s)
+				continue;
+			parts++;
+			if (is_root(e->d_name, part)) {
+				system = 1;
+			} else if (!pick[0]) {
+				strcpy(pick, part);
+				size = s;
+			}
 		}
-		sectors = strtoull(num, NULL, 10);
+		/* A card without partitions is used whole. */
+		if (!parts) {
+			size = part_bytes(e->d_name, "");
+			system = is_root(e->d_name, e->d_name);
+			if (!system)
+				snprintf(pick, sizeof(pick), "%s", e->d_name);
+		}
+		if (system) {
+			strcpy(v[0].title, "Linux, on the SD card");
+			v[0].with_system = 1;
+		}
+		if (!pick[0])
+			continue;
 		memset(&v[n], 0, sizeof(v[n]));
-		strcpy(v[n].title, "SD card");
-		snprintf(v[n].device, sizeof(v[n].device), "/dev/%.50s", part);
+		strcpy(v[n].title, system ? "Files on the SD card" : "SD card");
+		snprintf(v[n].device, sizeof(v[n].device), "/dev/%.50s", pick);
 		v[n].removable = 1;
-		v[n].total = sectors * 512;
+		v[n].with_system = system;
+		v[n].total = size;
 		if (find_mount(v[n].device, v[n].mount, sizeof(v[n].mount)))
 			measure(&v[n]);
 		n++;

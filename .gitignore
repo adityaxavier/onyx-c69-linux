@@ -12,6 +12,7 @@ dts/dtbo_entries/
 out/
 build/
 rootfs/
+!c69-linux/sd-card/rootfs/
 initramfs/
 linux/
 pmaports/
@@ -36,6 +37,7 @@ kallsyms.txt
 
 # Compiled programs and simulator builds
 c69-ui/kernel/bin/
+c69-linux/live-image/waketest
 sim-x86_64/
 
 # Keys / certificates

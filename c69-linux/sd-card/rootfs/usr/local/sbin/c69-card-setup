@@ -1,0 +1,19 @@
+#!/bin/sh
+# First start only: grows the system to its 5 GiB partition and turns the rest
+# of the card into a FAT partition for books. Never touches the reader's own
+# storage: it only works on the card that / is mounted from.
+set -e
+[ "$(mountpoint -d /)" = "$(cat /sys/class/block/mmcblk1p1/dev)" ] || { echo "not running from the SD card"; exit 1; }
+[ "$(cat /sys/block/mmcblk1/device/type)" = SD ]
+[ ! -b /dev/mmcblk1p2 ] || { echo "the second partition exists already"; exit 1; }
+resize2fs /dev/mmcblk1p1
+echo ',,c' | sfdisk --append --no-reread /dev/mmcblk1 || true
+partx -a -n 2 /dev/mmcblk1 || true
+n=0
+while [ ! -b /dev/mmcblk1p2 ] && [ $n -lt 20 ]; do sleep 0.5; n=$((n + 1)); done
+mkfs.fat -F 32 -n C69BOOKS /dev/mmcblk1p2
+mkdir -p /mnt/sd
+mount -t vfat -o rw /dev/mmcblk1p2 /mnt/sd
+mkdir -p /mnt/sd/Books
+umount /mnt/sd
+echo "done"

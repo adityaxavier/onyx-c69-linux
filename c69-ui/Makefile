@@ -54,6 +54,7 @@ check: all $(O)/test_scan $(O)/mock_kernel.so $(O)/mock_touch.so
 	python3 -I tests/test_touch.py $(O)
 	python3 -I tests/test_dashboard.py $(O)
 	python3 -I tests/test_files.py $(O)
+	python3 -I tests/test_storage.py $(O)
 	python3 -I tests/test_bluetooth.py $(O)  # needs dbus-daemon and dbus-next
 clean:
 	rm -rf $(O)

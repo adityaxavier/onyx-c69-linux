@@ -1,0 +1,17 @@
+#!/bin/sh
+locked=0
+for d in /dev/mmcblk0*; do [ -b "$d" ] && [ "$(blockdev --getro "$d")" != 1 ] && locked=$((locked + 1)); done
+echo "C69HD card starter, kernel $(uname -r), up $(cut -d. -f1 /proc/uptime) s"
+echo
+echo "Writable parts of the built-in storage: $locked   (should be 0)"
+echo "SSH key:  $([ -s /root/.ssh/authorized_keys ] && echo added || echo 'not added yet')"
+if [ -b /dev/mmcblk1 ]; then
+    echo "SD card:  $(( $(cat /sys/block/mmcblk1/size) / 2048 )) MiB"
+    for p in /dev/mmcblk1p*; do
+        [ -b "$p" ] && echo "  ${p##*/}: $(card-label "$p")"
+    done
+else
+    echo "SD card:  none"
+fi
+echo; echo "--- kernel log"
+dmesg

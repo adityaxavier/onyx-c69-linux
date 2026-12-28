@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
--- evdev input in plain FFI. Desktop builds of KOReader (Alpine's included) only
+-- evdev input in plain FFI. Desktop builds of KOReader only
 -- ship the SDL input module, so the C one the e-reader ports use is not there.
 local ffi = require("ffi")
 local bit = require("bit")

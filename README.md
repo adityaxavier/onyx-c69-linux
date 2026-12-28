@@ -29,13 +29,14 @@ Standalone **mainline Linux `v6.19.14`** + **Alpine Linux `3.25.1` `aarch64`** r
 
 | Folder | Contents | State |
 | --- | --- | --- |
-| [c69-linux/](c69-linux) | `c69_check.py` (read-only hardware comparison), and scripts that build images for `fastboot boot`, which run from memory only | `test-image` has booted on a second C69HD. `live-image` has run there too: Wi-Fi, SSH, touch and drawing a page work, but drawing does not work on every start yet |
+| [c69-linux/](c69-linux) | `c69_check.py` (read-only hardware comparison), and scripts that build images for `fastboot boot`, which run from memory only | `test-image` has booted on a second C69HD. `live-image` has run there too: Wi-Fi, SSH, touch and drawing a page work, but drawing does not work on every start yet. `sd-card` builds a complete system for the SD card (Alpine, dashboard, reader, browser); not yet run on a C69 |
 | [c69-ui/](c69-ui) | E-ink display service and dashboard | Simulator only, not yet run on a C69 |
 | [c69-reader/](c69-reader) | KOReader on the C69 | Simulator only, not yet run on a C69 |
 
 Built images and install archives are not stored in git; build them with the scripts in each folder.
 `live-image` also needs the touch test program at `c69-ui/kernel/bin/c69-touch-test`; build it in `c69-ui` with
 `make O=build-arm64 CC=aarch64-linux-gnu-gcc LDFLAGS=-static build-arm64/c69-touch-test`.
+`sd-card/build-card.sh` also needs the `c69-ui`, `c69-reader` and `c69-browser` install archives.
 **`VCOM` differs per panel:** the second unit reads `155`, not the `164` used here. Check yours before driving the screen.
 
 ## The Real E-Ink Signal Chain

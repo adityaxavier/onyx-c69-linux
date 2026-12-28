@@ -8,6 +8,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <glob.h>
 #include <poll.h>
 #include <stdint.h>
 #include <stdarg.h>
@@ -15,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 #include <drm/drm.h>
 #include <drm/drm_mode.h>
@@ -38,6 +40,47 @@ static void logf_(const char *f, ...)
 }
 
 #define REAL(ret, name, ...) ((ret(*)(__VA_ARGS__))dlsym(RTLD_NEXT, #name))
+
+/* MOCK_RESYNC: the kernel's second link reset comes this many ms after a
+ * wake. Voltage before that, or before the 1.5 s limit, is logged as EARLY. */
+static long long woke;
+
+static long long since_wake(void)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1000LL + t.tv_nsec / 1000000 - woke;
+}
+
+static int resets(void)
+{
+	return since_wake() >= atoi(getenv("MOCK_RESYNC")) ? 2
+	       : since_wake() >= 200			   ? 1 : 0;
+}
+
+int glob(const char *p, int fl, int (*err)(const char *, int), glob_t *g)
+{
+	static char *path[] = { "/tmp/mock-resync", NULL };
+
+	(void)p; (void)fl; (void)err;
+	if (!getenv("MOCK_RESYNC"))
+		return GLOB_NOMATCH;
+	g->gl_pathc = 1;
+	g->gl_pathv = path;
+	return 0;
+}
+void globfree(glob_t *g) { (void)g; }
+
+FILE *fopen(const char *p, const char *m)
+{
+	static char s[16];
+
+	if (strcmp(p, "/tmp/mock-resync"))
+		return REAL(FILE *, fopen, const char *, const char *)(p, m);
+	snprintf(s, sizeof(s), "1 %d\n", resets());
+	return fmemopen(s, strlen(s), "r");
+}
 
 int access(const char *p, int m)
 {
@@ -83,10 +126,17 @@ int close(int fd)
 ssize_t write(int fd, const void *b, size_t n)
 {
 	if (fd >= 0 && fd == tps) {
-		logf_("hv %c", *(const char *)b);
+		logf_("hv %c%s", *(const char *)b,
+		      *(const char *)b == '1' && getenv("MOCK_RESYNC") &&
+				      resets() < 2 && since_wake() < 1500
+			      ? " EARLY" : "");
 		return n;
 	}
 	if (fd >= 0 && fd == blank) {
+		if (*(const char *)b == '0') {
+			woke = 0;
+			woke = since_wake();
+		}
 		logf_("blank %c%s", *(const char *)b,
 		      drm >= 0 ? " WHILE DRM OPEN" : "");
 		return n;

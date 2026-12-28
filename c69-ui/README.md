@@ -34,6 +34,9 @@ browser. It copies, moves, renames and deletes, but only in `/root` ("My
 files", `home=` in `/etc/c69/dashboard.conf`) and on the SD card. The rest of
 the system can only be looked at.
 
+Linux may run from the first partition of the card, with a second one for
+books: Storage and Files then never offer to remove or mount the first.
+
 ## Bluetooth
 
 It uses BlueZ. The kernel needs `kernel/bluetooth.dtsi` and

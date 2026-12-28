@@ -108,6 +108,7 @@ class FakeWpa(threading.Thread):
 
 class Sim:
     def __init__(self, build, fast=True, sd=True, mounted=False,
+                 linux_on_card=False,
                  bus="unix:path=/nonexistent"):
         self.build = os.path.abspath(build)
         self.dir = tempfile.mkdtemp(prefix="c69sim")
@@ -138,7 +139,10 @@ class Sim:
                      "/proc/uptime": "12345.6 1.0",
                      "/proc/meminfo": "MemTotal: 1740000 kB\n"
                                       "MemAvailable: 1660000 kB",
-                     "/proc/mounts": "/dev/mmcblk0p50 / ext4 rw 0 0" + (
+                     "/proc/mounts": "/dev/%s / ext4 rw 0 0" % (
+                         "mmcblk1p1" if linux_on_card else "mmcblk0p50") + (
+                         "\n/dev/mmcblk1p2 /mnt/sd vfat rw 0 0"
+                         if mounted and linux_on_card else
                          "\n/dev/mmcblk1p1 /mnt/sd vfat rw 0 0" if mounted
                          else ""),
                      "/sys/block/mmcblk0/device/type": "MMC"}.items():
@@ -146,6 +150,8 @@ class Sim:
         if sd:
             write(self.root, "/sys/block/mmcblk1/device/type", "SD")
             write(self.root, "/sys/block/mmcblk1/mmcblk1p1/size", 62333952)
+            if linux_on_card:
+                write(self.root, "/sys/block/mmcblk1/mmcblk1p2/size", 9999999)
         self.wpa = FakeWpa(self.root + "/run/wpa_supplicant/wlan0")
         self.wpa.start()
         write(self.root, "/root/Books/notes.txt", "hello")

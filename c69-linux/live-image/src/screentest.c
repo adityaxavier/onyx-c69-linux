@@ -203,7 +203,10 @@ static void old_order(struct dumb_buf *dst, const struct dumb_buf *src) {
     }
 }
 
-int main(int argc, char **argv) {
+#ifndef SCREENTEST_MAIN
+#define SCREENTEST_MAIN main
+#endif
+int SCREENTEST_MAIN(int argc, char **argv) {
     const char *name = strrchr(argv[0], '/');
     if (!strcmp(name ? name + 1 : argv[0], "eink_dashboard")) return dashboard_main(argc, argv);
 

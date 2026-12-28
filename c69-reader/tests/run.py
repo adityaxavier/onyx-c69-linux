@@ -4,7 +4,7 @@
   KOREADER_DIR=/path/to/lib/koreader tests/run.py [--shots DIR] [--runner CMD] [scenario...]
 
 Scenarios run in parallel. --runner prefixes KOReader's LuaJIT, for example
-with "qemu-aarch64 -L /usr/aarch64-linux-gnu" to test the ARM build.
+with "qemu-aarch64 -cpu cortex-a53 -L /usr/aarch64-linux-gnu" to test the ARM build.
 """
 import argparse, os, shutil, stat, subprocess, sys, tempfile, time
 import numpy as np

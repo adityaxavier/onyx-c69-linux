@@ -1,0 +1,83 @@
+#!/bin/busybox sh
+# Starts Linux from the SD card. Without a prepared card, or with Page Up held
+# at the start, it stays in memory and waits for `install-card` over USB.
+# The reader's own storage is marked read-only before anything else.
+B=/bin/busybox
+$B mkdir -p /proc /sys /dev /tmp /run /newroot /root/.ssh /etc/dropbear
+$B mount -t proc proc /proc
+$B mount -t sysfs sysfs /sys
+$B mount -t devtmpfs devtmpfs /dev
+$B --install -s /bin
+export PATH=/bin:/sbin HOME=/root
+mkdir -p /dev/pts
+mount -t devpts devpts /dev/pts
+mount -t debugfs debugfs /sys/kernel/debug
+chmod 700 /root /root/.ssh
+hostname c69
+
+n=0
+while [ ! -b /dev/mmcblk0 ] && [ $n -lt 40 ]; do sleep 0.25; n=$((n + 1)); done
+sleep 1
+lock() { for d in /dev/mmcblk0*; do [ -b "$d" ] && blockdev --setro "$d"; done; }
+lock
+
+find_card() {
+    for p in /dev/mmcblk1p1; do
+        [ "$(card-label "$p")" = c69-root ] && return 0
+    done
+    return 1
+}
+
+start_card() {
+    lock
+    mount -t ext4 -o rw,noatime /dev/mmcblk1p1 /newroot || return 1
+    # install-card adds this file last, so a half-written card is not started.
+    if [ ! -e /newroot/etc/c69-installed ]; then umount /newroot; return 1; fi
+    echo "c69: starting from the SD card"
+    umount /sys/kernel/debug /dev/pts
+    for m in proc sys dev; do mount --move /$m /newroot/$m; done
+    exec switch_root /newroot /sbin/init
+}
+
+if grep -q 'Page Up.* lo ' /sys/kernel/debug/gpio; then
+    echo "c69: Page Up held, not starting from the card"
+else
+    n=0
+    while ! find_card && [ $n -lt 16 ]; do sleep 0.5; n=$((n + 1)); done
+    find_card && start_card
+fi
+
+# Installer: a page and SSH over the USB cable, nothing on Wi-Fi.
+echo 3600 > /run/deadline
+( while :; do
+    sleep 5
+    [ "$(cut -d. -f1 /proc/uptime)" -ge "$(cat /run/deadline)" ] && reboot -f
+done ) &
+ip link set lo up
+n=0
+while [ ! -d /sys/class/net/usb0 ] && [ $n -lt 40 ]; do sleep 0.5; n=$((n + 1)); done
+ip addr add 172.16.42.1/24 dev usb0
+ip link set usb0 up
+touch /run/leases
+udhcpd -f /etc/udhcpd.conf >/dev/null 2>&1 &
+udhcpd_pid=$!
+c69-report > /www/index.txt
+httpd -f -p 172.16.42.1:80 -h /www -c /etc/httpd.conf &
+httpd_pid=$!
+dropbear -s -R -p 172.16.42.1:22 -P /run/dropbear.pid 2>/run/dropbear.log
+echo "c69: ready for install-card"
+
+while :; do
+    n=$((n + 1))
+    [ $((n % 10)) = 0 ] && c69-report > /run/report && cp /run/report /www/new && mv /www/new /www/index.txt
+    sleep 1
+    if [ -e /run/start-card ]; then
+        rm /run/start-card
+        sleep 2     # let the last lines reach the computer
+        find_card || continue
+        kill "$(cat /run/dropbear.pid)" $udhcpd_pid $httpd_pid 2>/dev/null
+        killall dropbear 2>/dev/null
+        start_card
+        echo "c69: the card did not start"
+    fi
+done

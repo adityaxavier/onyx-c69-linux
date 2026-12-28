@@ -933,7 +933,7 @@ static void job_row(void)
 
 static void build_places(void)
 {
-	int n = sys_volumes(vols, 4), card = 0;
+	int n = sys_volumes(vols, 4);
 	char s[80], f[32];
 
 	back_row();
@@ -952,11 +952,10 @@ static void build_places(void)
 		sys_human(vols[i].free, f, sizeof(f));
 		snprintf(s, sizeof(s), "%s free", f);
 		row("sd", I_SD, "SD card", NULL, s, act_place, SD_MOUNT);
-		card = 1;
 	}
 	row("system", I_CHIP, "System files", "Can only be looked at", NULL,
 	    act_place, "/");
-	if (n == 1 && !card)
+	if (n == 1 && !vols[0].with_system)
 		note("No SD card. Put one in and it shows up here.");
 }
 
@@ -1409,12 +1408,12 @@ static void build_storage(void)
 		    NULL, NULL);
 		if (v->mount[0] && v->total)
 			meter((int)((v->total - v->free) * 100 / v->total));
-		if (v->removable)
+		if (v->removable && !(v->with_system && v->mount[0]))
 			row(v->device, v->mount[0] ? I_CROSS : I_CHECK,
 			    v->mount[0] ? "Remove card safely" : "Use this card",
 			    NULL, NULL, act_volume, v);
 	}
-	if (n == 1)
+	if (n == 1 && !vols[0].with_system)
 		note("No SD card. Put one in and it shows up here.");
 }
 

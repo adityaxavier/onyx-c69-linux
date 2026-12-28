@@ -60,6 +60,12 @@ check(early, WAKE + drive(14) + drive(14) + drive(12) + SLEEP)
 assert log == early, "slept twice"
 print("ok   sleeps by itself after 10 s")
 
+for ms in "600", "99999":  # the second one never comes: draws anyway
+    codes, early, log = run({"MOCK_RESYNC": ms}, 0, ["pattern"])
+    assert codes == [0]
+    check(log, WAKE + drive(14) + drive(14) + drive(12) + SLEEP)
+print("ok   waits for the kernel's link resets")
+
 codes, early, log = run({"MOCK_FLIP_FAIL": "5"}, 0, ["pattern"])
 assert codes == [1]
 check(log, WAKE + ["hv 1", "flip drive x4", "flip fails"] + SLEEP[:0] +

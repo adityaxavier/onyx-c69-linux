@@ -1,0 +1,49 @@
+#!/bin/sh
+# ssh ... install-card < c69-card.img.gz
+# Erases the SD card, writes the Linux system to it, checks it and starts it.
+# Only ever writes to /dev/mmcblk1, and only if that is a removable SD card.
+set -o pipefail
+D=/dev/mmcblk1 S=/sys/block/mmcblk1
+die() { echo "STOPPED: $1"; exit 1; }
+[ -t 0 ] && die "send the card image to this command: install-card < c69-card.img.gz"
+[ -b $D ] || die "no SD card found."
+[ "$(cat $S/device/type)" = SD ] || die "mmcblk1 is not an SD card."
+size=$(cat $S/size)
+[ "$size" -ge 14000000 ] || die "the card has $((size / 2048)) MiB; it needs to be 8 GB or larger."
+[ "$(cat $S/ro)" = 0 ] || die "the card is write-protected."
+grep -q "^$D" /proc/mounts && die "the card is in use."
+mkdir /run/installing 2>/dev/null || die "an installation is already running."
+trap 'kill $prog 2>/dev/null; rm -rf /run/installing' EXIT
+
+echo "Erasing the SD card ($((size / 2048)) MiB) and writing Linux to it."
+w0=$(awk '{print $7}' $S/stat)
+( while sleep 10; do echo "  $(( ($(awk '{print $7}' $S/stat) - w0) / 2048 )) MiB written"; done ) &
+prog=$!
+mkfifo /run/installing/f
+sha256sum < /run/installing/f > /run/installing/want &
+sum=$!
+gunzip -c | tee /run/installing/f | dd of=$D bs=1M iflag=fullblock conv=fsync 2>/run/installing/dd
+rc=$?
+wait $sum
+kill $prog
+[ $rc = 0 ] || die "the image arrived damaged or the card failed: $(tail -n 1 /run/installing/dd). Run the command again."
+blocks=$(sed -n 's/^\([0-9]*\)+\([0-9]*\) records out$/\1 \2/p' /run/installing/dd)
+[ "${blocks#* }" = 0 ] && [ "${blocks% *}" -gt 100 ] || die "unexpected image size."
+echo "Checking what was written."
+blockdev --flushbufs $D
+echo 3 > /proc/sys/vm/drop_caches
+got=$(dd if=$D bs=1M count=${blocks% *} 2>/dev/null | sha256sum)
+[ "$got" = "$(cat /run/installing/want)" ] || die "the card does not hold what was written to it. It may be faulty."
+
+blockdev --rereadpt $D
+n=0
+while [ ! -b ${D}p1 ] && [ $n -lt 20 ]; do sleep 0.5; n=$((n + 1)); done
+[ "$(card-label ${D}p1)" = c69-root ] || die "this is not the C69 card image."
+mount -t ext4 -o noatime ${D}p1 /newroot || die "could not open the new system."
+mkdir -p /newroot/root/.ssh
+cp /root/.ssh/authorized_keys /newroot/root/.ssh/
+chmod 700 /newroot/root /newroot/root/.ssh; chmod 600 /newroot/root/.ssh/authorized_keys
+date > /newroot/etc/c69-installed
+umount /newroot; sync
+echo "DONE. Your SSH key was copied. Linux now starts from the card."
+touch /run/start-card
