@@ -10,6 +10,7 @@ Alpine's unmodified `koreader` package and adds what that lacks for this device:
 | `share/c69/framebuffer.lua` | Draws through `c69-epdd` (protocol: `c69_epd.h`, version 1). |
 | `share/c69/evdev.lua` | Reads keys and touch. Finds devices by what they can do, not by number. |
 | `share/c69/buttons.lua` | Makes all of KOReader usable with three keys. |
+| `share/c69/docsettings.lua` | Opens pictures and comics one whole page at a time. |
 | `share/c69/powerd.lua` | Battery level, from the voltage: the kernel has no fuel gauge yet. |
 
 ## Install
@@ -20,6 +21,8 @@ Enable that in `/etc/apk/repositories`, then, as root on the device:
     ./install.sh
     c69-reader                    # book list
     c69-reader /root/Books/x.epub # one book
+
+EPUB, PDF, comics (CBZ) and pictures (PNG, JPG, GIF, WebP, TIFF) are tested.
 
 `c69-epdd` (from c69-ui) must be running. Settings: `/etc/c69-reader.conf`.
 On SIGTERM the reader saves the reading position and exits. Books, by default, are in `/root/Books`; KOReader's own data is in

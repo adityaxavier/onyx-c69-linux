@@ -11,5 +11,6 @@ package.preload["device"] = function()
     dev:init()
     return dev
 end
+package.preload["docsettings"] = function() return require("c69/docsettings") end
 
 return assert(loadfile("reader.lua"))(unpack(arg))

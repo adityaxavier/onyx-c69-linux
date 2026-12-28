@@ -1,5 +1,5 @@
 """Writes a small EPUB and PDF to test with."""
-import io, sys, zipfile
+import io, math, sys, zipfile
 from PIL import Image, ImageDraw
 
 P = ("Alice was beginning to get very tired of sitting by her sister on the bank, and of having "
@@ -35,4 +35,28 @@ def main(out):
     pages[0].save(out + "/Sample.pdf", save_all=True, append_images=pages[1:])
 
 
-main(sys.argv[1])
+def scene(n=0):
+    """A landscape with soft shades, as a photo would have."""
+    w, h = 600, 800
+    im = Image.new("L", (w, h))
+    d = ImageDraw.Draw(im)
+    for y in range(h):
+        d.line((0, y, w, y), fill=min(250, 110 + y // 4))
+    d.ellipse((380 - 90 * n, 90, 500 - 90 * n, 210), fill=250)
+    for k, shade in enumerate((150, 100, 40)):
+        base = 420 + 110 * k
+        d.polygon([(0, h), (0, base)] + [(x, base + 60 * math.sin(x / (70 + 20 * k) + k + n)) for x in range(0, w + 1, 10)] + [(w, h)], fill=shade)
+    return im
+
+
+def pictures(out):
+    for ext in ("png", "jpg", "gif", "webp", "tiff"):
+        scene().convert("RGB" if ext != "gif" else "L").save(f"{out}/photo.{ext}")
+    with zipfile.ZipFile(out + "/comic.cbz", "w") as z:
+        for n in range(3):
+            b = io.BytesIO()
+            scene(n).save(b, "JPEG")
+            z.writestr(f"{n}.jpg", b.getvalue())
+
+
+(pictures if len(sys.argv) > 2 else main)(sys.argv[1])

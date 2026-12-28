@@ -233,6 +233,29 @@ def pdf():
     a.key(PGDN, "page3")
 
 
+def images():
+    """Single pictures in the usual formats, and a comic, from the command line."""
+    d = tempfile.mkdtemp(prefix="c69-pics-")
+    subprocess.check_call([sys.executable, HERE + "/books.py", d, "pictures"])
+    a = None
+    for f in sorted(os.listdir(d)):
+        if a:
+            a.cleanup()
+        a = App("images", args=[d + "/" + f])
+        a.shot(f)
+        if f == "comic.cbz":
+            yield a
+            first = a.epdd.panel.copy()
+            a.key(PGDN, "comic-page2")
+            assert (first == a.epdd.panel).mean() < 0.99, "comic did not turn to page 2"
+            # Nothing of page 1 may remain: page 2 has sky at the top, not page 1's dark ground.
+            assert (a.epdd.panel[:40] == 0).mean() < 0.7, "a strip of page 1 is left on page 2"
+            a.key(PGDN, "comic-page3")
+        # A dithered picture is a mix of black and white, unlike an error message.
+        dark = (a.epdd.panel == 0).mean()
+        assert 0.1 < dark < 0.9, f"{f}: {dark:.0%} black"
+
+
 def power():
     """Sleep screen, keys dead while asleep, wake, long press shuts down."""
     a = App("power")
@@ -266,7 +289,7 @@ def touch():
     a.do("tap-outside", lambda: a.inp.tap(380, 950))
 
 
-ALL = [buttons, reading, stop, pdf, power, touch]
+ALL = [buttons, reading, stop, pdf, images, power, touch]
 
 
 def run(f):
