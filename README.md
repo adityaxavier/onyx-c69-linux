@@ -29,7 +29,7 @@ Standalone **mainline Linux `v6.19.14`** + **Alpine Linux `3.25.1` `aarch64`** r
 
 | Folder | Contents | State |
 | --- | --- | --- |
-| [c69-linux/](c69-linux) | `c69_check.py` (read-only hardware comparison), and scripts that build images for `fastboot boot`, which run from memory only | `test-image` has booted on a second C69HD. `live-image` (Wi-Fi, SSH, first drawing) is still in progress |
+| [c69-linux/](c69-linux) | `c69_check.py` (read-only hardware comparison), and scripts that build images for `fastboot boot`, which run from memory only | `test-image` has booted on a second C69HD. `live-image` (Wi-Fi, SSH, first drawing) is built but has not run on a reader yet |
 | [c69-ui/](c69-ui) | E-ink display service and dashboard | Simulator only, not yet run on a C69 |
 | [c69-reader/](c69-reader) | KOReader on the C69 | Simulator only, not yet run on a C69 |
 
