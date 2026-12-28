@@ -1,0 +1,22 @@
+#!/bin/sh
+# Web browser for the C69: Chromium drawing through c69-epdd.
+# Usage: c69-browser [web address, words to search for, or .html file]
+# Settings are read from /etc/c69-browser.conf (shell syntax), see README.md.
+
+# Where the reader looks for books, so that downloads turn up there.
+[ -r /etc/c69-reader.conf ] && . /etc/c69-reader.conf
+[ -r /etc/c69-browser.conf ] && . /etc/c69-browser.conf
+
+# Services are started with no HOME, or with /.
+case "$HOME" in ""|/) HOME=/root ;; esac
+export HOME C69_BOOKS="${C69_BOOKS:-$HOME/Books}"
+export C69_BROWSER_CONFIG="${C69_BROWSER_CONFIG:-$HOME/.config/c69-browser}"
+export C69_BROWSER_SEARCH C69_BROWSER_FULL_EVERY
+
+# "Clear ghosting" is chosen in the dashboard's settings.
+if [ -z "$C69_BROWSER_FULL_EVERY" ]; then
+    C69_BROWSER_FULL_EVERY=$(sed -n 's/^full_every=\([0-9]*\)$/\1/p' \
+        /etc/c69/dashboard.conf 2>/dev/null)
+fi
+mkdir -p "$C69_BROWSER_CONFIG"
+exec "${C69_BROWSER_UI:-/usr/local/lib/c69-browser/c69-browser-ui}" "$@"
