@@ -8,6 +8,9 @@
 const char *sys_path(const char *path);
 int sys_simulated(void);
 int sys_read(const char *path, char *buf, size_t len);
+/* Switches the next start between Linux and Android. Only there if Linux sits
+ * in the recovery partition. */
+#define BOOT_TOOL "/usr/local/sbin/c69-boot"
 /* Runs a program without a shell. Returns its exit status, or -1. */
 int sys_run(const char *const argv[]);
 

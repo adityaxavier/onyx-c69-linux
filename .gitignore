@@ -38,6 +38,7 @@ kallsyms.txt
 # Compiled programs and simulator builds
 c69-ui/kernel/bin/
 c69-linux/live-image/waketest
+c69-linux/live-image/waketest2
 sim-x86_64/
 
 # Keys / certificates

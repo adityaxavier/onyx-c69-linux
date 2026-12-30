@@ -13,7 +13,8 @@ def get(path, name):
         os.rename(f + ".part", f)
     return f
 pk, prov = {}, {}
-for suite in ("noble", "noble-updates", "noble-security"):
+base = os.environ.get("SUITE", "noble")
+for suite in (base, base + "-updates", base + "-security"):
     for comp in ("main", "universe"):
         f = get(f"dists/{suite}/{comp}/binary-arm64/Packages.gz", f"{suite}-{comp}.gz")
         for para in gzip.open(f, "rt", encoding="utf-8").read().split("\n\n"):

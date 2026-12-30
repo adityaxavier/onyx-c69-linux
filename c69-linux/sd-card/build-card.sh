@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the SD card image: bash build-card.sh WORKDIR -> WORKDIR/c69-card.img.gz
-# Run as root after kernel/build-boot.sh. Needs curl, qemu-user-static with
+# Run as root after build-boot.sh. Needs curl, qemu-user-static with
 # binfmt (F flag), e2fsprogs, fdisk, zstd, pigz, dpkg.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); P=$HERE/../..
@@ -8,6 +8,7 @@ W=$(cd "${1:?usage: build-card.sh WORKDIR}" && pwd); R=$W/card-root; C=$W/apk
 CDN=https://cdn.alpinelinux.org/v3.25
 FS_MIB=1500 PART_MIB=5120
 KOVER=v2026.07.1 KOSHA=68b399a99a88bf3f036f5e8b67d043215a28e11d375cf0823900aef7b1523a0b
+ADBDSHA=8110deb8c960ec4f8a45fd7d01b6150c129ae095f28104d546368db6e14836cb
 rm -rf "${W:?}/card-root"; mkdir -p "$R/etc/apk/keys" "$R/dev" "$C/cache"
 if [ ! -x "$C/apk.static" ]; then
     v=$(curl -fsSL $CDN/main/x86_64/APKINDEX.tar.gz | tar xzO APKINDEX | awk 'BEGIN{RS="";FS="\n"}/(^|\n)P:apk-tools-static\n/{for(i=1;i<=NF;i++)if($i~/^V:/)print substr($i,3)}')
@@ -26,7 +27,8 @@ cp "$C"/keys/usr/share/apk/keys/aarch64/* "$R/etc/apk/keys/"
 printf '%s/main\n%s/community\n' $CDN $CDN > "$R/etc/apk/repositories"
 
 cp -r "$HERE/rootfs/." "$R/"
-install -m 755 "$W/port/scripts/charge_hold.sh" "$R/usr/local/sbin/"
+install -m 755 "$W/port/scripts/charge_hold.sh" "$HERE/boot/bin/c69-boot" "$R/usr/local/sbin/"
+ln -s /usr/local/sbin/c69-boot "$R/usr/sbin/c69-boot"   # commands sent over SSH do not look in /usr/local
 cp -r "$W/modules/lib/modules" "$R/lib/"; rm -f "$R"/lib/modules/*/{build,source}
 F=$R/lib/firmware/ath10k/WCN3990/hw1.0; mkdir -p "$F" "$R/mnt/sd"
 [ -s "$W/firmware-5.bin" ] || curl -fsSL --retry 5 -o "$W/firmware-5.bin" https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/ath10k/WCN3990/hw1.0/qcm2290/firmware-5.bin
@@ -64,6 +66,27 @@ for n in ld-linux-aarch64.so.1 libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 li
 done
 ln -s aarch64-linux-gnu/ld-linux-aarch64.so.1 "$R/lib/ld-linux-aarch64.so.1"
 
+# adbd: Ubuntu's build, with its own glibc in one folder. It lets every computer
+# in; without the instruction that turns the key check off, only known ones.
+A=$R/usr/lib/adbd; mkdir -p "$T/adb" "$A"
+SUITE=resolute python3 -I "$HERE/../live-image/debs.py" "$W/debs-resolute" adbd > "$W/adbd.list"
+while read -r f; do dpkg-deb -x "$f" "$T/adb"; done < "$W/adbd.list"
+echo "$ADBDSHA  $T/adb/usr/lib/android-sdk/platform-tools/adbd" | sha256sum -c --quiet
+cp "$T/adb/usr/lib/android-sdk/platform-tools/adbd" "$A/"
+[ "$(od -An -t x1 -j $((0x3b890)) -N 4 "$A/adbd" | tr -d ' ')" = 1f010039 ]
+printf '\x1f\x20\x03\xd5' | dd of="$A/adbd" bs=1 seek=$((0x3b890)) conv=notrunc status=none
+todo=("$A/adbd")
+while [ ${#todo[@]} -gt 0 ]; do
+    f=${todo[0]}; todo=("${todo[@]:1}")
+    for so in $(aarch64-linux-gnu-readelf -d "$f" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do
+        [ -e "$A/$so" ] && continue
+        s=$(find "$T/adb" -name "$so" | head -1); [ -n "$s" ] || { echo "missing $so"; exit 1; }
+        cp -L "$s" "$A/$so"; todo+=("$A/$so")
+    done
+done
+chmod 755 "$A"/*
+ln -s /usr/local/sbin/c69-adb-key "$R/usr/sbin/c69-adb-key"
+
 # Reader and browser: their own installers, with packages already in place.
 printf '#!/bin/sh\n[ "$*" != "add koreader" ] || exit 0\nexec /sbin/apk --no-network "$@"\n' > "$R/usr/local/sbin/apk"; chmod 755 "$R/usr/local/sbin/apk"
 for n in c69-reader c69-browser; do
@@ -82,10 +105,16 @@ chmod 600 "$R/etc/wpa_supplicant/wpa_supplicant.conf"
 en() { local l=$1; shift; mkdir -p "$R/etc/runlevels/$l"; for s; do [ -e "$R/etc/init.d/$s" ] || { echo "no service $s"; exit 1; }; ln -sf /etc/init.d/$s "$R/etc/runlevels/$l/$s"; done; }
 en sysinit devfs dmesg
 en boot modules hwclock sysctl hostname bootmisc c69-storage localmount networking loopback seedrng
-en default c69-hw dropbear chronyd dbus bluetooth c69-epdd c69-dashboard
+en default c69-hw dropbear chronyd dbus bluetooth c69-epdd c69-dashboard c69-boot
 en shutdown killprocs mount-ro savecache
 chroot "$R" /sbin/depmod "$(ls "$R/lib/modules")"
 rm -rf "$R"/var/cache/apk/* "$R"/etc/dropbear/*key; find "$R/dev" -mindepth 1 -delete
+
+# The same newer parts for a card that is already in use:
+#   ssh ... 'tar xz -C /' < c69-update.tar.gz
+tar czf "$W/c69-update.tar.gz" --owner=0 --group=0 -C "$R" usr/lib/adbd usr/sbin/c69-boot usr/sbin/c69-adb-key \
+    usr/local/sbin etc/runlevels/default/c69-boot etc/init.d/c69-boot etc/init.d/c69-epdd etc/init.d/c69-dashboard \
+    $(cd "$T/c69-ui/bin" && for f in *; do case $f in *.so) echo usr/local/lib/$f;; *) echo usr/local/bin/$f;; esac; done)
 
 I=$W/card.img; rm -f "$I"
 truncate -s $((PART_MIB + 1))M "$I"

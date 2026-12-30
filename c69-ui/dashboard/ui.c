@@ -12,6 +12,7 @@
 #include <strings.h>
 #include <sys/utsname.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "bt.h"
 #include "files.h"
@@ -105,7 +106,7 @@ static int nentries, first_entry, held_move;
 static struct bt_device bt_list[MAX_BT], bt_chosen;
 static enum page asked_from;
 static struct volume vols[4];
-static int restart; /* on the confirm page: restart instead of power off */
+static enum { TURN_OFF, RESTART, TO_ANDROID } power_way; /* to confirm */
 
 static void go(enum page p);
 static void rebuild(void);
@@ -533,29 +534,38 @@ static void act_zone(void *arg)
 
 static void act_confirm(void *arg)
 {
-	restart = (int)(intptr_t)arg;
+	power_way = (intptr_t)arg;
 	go(P_CONFIRM);
 }
 
 static void act_power_now(void *arg)
 {
+	static const struct {
+		const char *title, *text, *failed, *command[3];
+	} ways[] = {
+		[TURN_OFF] = { "Powered off", "Hold the power button to start",
+			       "That did not work", { "poweroff" } },
+		[RESTART] = { "Restarting", "This takes about 15 seconds",
+			      "That did not work", { "reboot" } },
+		[TO_ANDROID] = { "Starting Android", "This can take a minute",
+				 "Android could not be started",
+				 { BOOT_TOOL, "android" } },
+	};
 	lv_obj_t *scr = lv_screen_active(), *l;
 
 	(void)arg;
 	lv_group_remove_all_objs(group);
 	lv_obj_clean(scr);
-	l = text(scr, &font_title, restart ? "Restarting" : "Powered off");
+	list = NULL;
+	l = text(scr, &font_title, ways[power_way].title);
 	lv_obj_align(l, LV_ALIGN_CENTER, 0, -30);
-	l = text(scr, &font_small,
-		 restart ? "This takes about 15 seconds"
-			 : "Hold the power button to start");
+	l = text(scr, &font_small, ways[power_way].text);
 	lv_obj_align(l, LV_ALIGN_CENTER, 0, 30);
 	app_clean_screen();
 	app_finish_drawing();
-	if (sys_run((const char *const[]){ restart ? "reboot" : "poweroff",
-					   NULL })) {
-		go(P_HOME);
-		say("That did not work");
+	if (sys_run(ways[power_way].command)) {
+		go(P_POWER);
+		say(ways[power_way].failed);
 		return;
 	}
 	page = P_BUSY; /* the system is stopping: leave the picture alone */
@@ -1568,15 +1578,26 @@ static void build_about(void)
 static void build_power(void)
 {
 	back_row();
-	row("off", I_POWER, "Turn off", NULL, NULL, act_confirm, (void *)0);
-	row("restart", I_REDO, "Restart", NULL, NULL, act_confirm, (void *)1);
+	row("off", I_POWER, "Turn off", NULL, NULL, act_confirm,
+	    (void *)TURN_OFF);
+	row("restart", I_REDO, "Restart", NULL, NULL, act_confirm,
+	    (void *)RESTART);
+	if (!access(sys_path(BOOT_TOOL), X_OK) &&
+	    !sys_run((const char *const[]){ BOOT_TOOL, "available", NULL }))
+		row("android", I_PHONE, "Start Android", NULL, NULL,
+		    act_confirm, (void *)TO_ANDROID);
 }
 
 static void build_confirm(void)
 {
+	static const struct { const char *icon, *title; } yes[] = {
+		[TURN_OFF] = { I_POWER, "Turn off now" },
+		[RESTART] = { I_REDO, "Restart now" },
+		[TO_ANDROID] = { I_PHONE, "Start Android now" },
+	};
+
 	row("no", I_LEFT, "Cancel", NULL, NULL, GO(P_POWER));
-	row("yes", restart ? I_REDO : I_POWER,
-	    restart ? "Restart now" : "Turn off now", NULL, NULL,
+	row("yes", yes[power_way].icon, yes[power_way].title, NULL, NULL,
 	    act_power_now, NULL);
 }
 

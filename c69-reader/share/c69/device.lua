@@ -18,6 +18,8 @@ local C69 = Generic:extend{
     display_dpi = 212, -- 758x1024 on 6"
     home_dir = os.getenv("C69_BOOKS"),
     hasKeys = yes,
+    -- Everything has to be reachable by moving a focus around, touch or not.
+    hasDPad = yes,
     hasFrontlight = no,
     -- The daemon dithers, so it wants to be told which pages have images.
     canHWDither = yes,
@@ -44,8 +46,6 @@ function C69:init()
     end
 
     self.isTouchDevice = touch and yes or no
-    -- Without touch, everything has to be reachable by moving a focus around.
-    self.hasDPad = touch and no or yes
 
     evdev.screen = self.screen
     self.input = require("device/input"):new{
@@ -67,16 +67,17 @@ function C69:init()
     end
     if touch then
         self:setupTouch(touch)
+        require("c69/pinch").attach(self.input.gesture_detector)
     else
         logger.info("c69: no touch panel, using the buttons for everything")
     end
-    self.button_map = not touch and require("c69/buttons") or nil
-    if self.button_map then self.button_map:attach(self.input) end
+    self.button_map = require("c69/buttons")
+    self.button_map:attach(self.input)
 
     self.screen.on_focus = function(focus)
         if focus then evdev.flush() end
         self.input:resetState()
-        if self.button_map then self.button_map.reset() end
+        self.button_map.reset()
     end
 
     if G_reader_settings:hasNot("screensaver_type") then

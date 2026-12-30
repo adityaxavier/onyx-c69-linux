@@ -329,15 +329,150 @@ def touch():
     a.do("tap-outside", lambda: a.inp.tap(380, 950))
 
 
-ALL = [buttons, reading, stop, pdf, images, leaf, power, touch]
+def marked(name, touch):
+    """A picture as large as the screen with a black square of 40 around (500, 300)."""
+    d = tempfile.mkdtemp(prefix="c69-pics-")
+    im = Image.new("L", (W, H), 255)
+    im.paste(0, (482, 286, 523, 327))  # The footer takes 2 %.
+    im.save(d + "/1.png")
+    Image.new("L", (W, H), 0).save(d + "/2.png")
+    return App(name, touch=touch, args=[d + "/1.png"])
+
+
+def square(a):
+    """Centre and width of the square, in screen pixels."""
+    ys, xs = np.nonzero(a.epdd.panel[:990] == 0)  # Not the footer.
+    assert len(xs), "nothing black on the screen"
+    return round(xs.mean()), round(ys.mean()), int(np.ptp(xs)) + 1
+
+
+def near(got, want, by):
+    assert all(abs(g - w) <= by for g, w in zip(got, want)), f"{got}, expected {want}"
+
+
+def font_size(book):
+    import re
+    return float(re.search(r'copt_font_size"\] = ([\d.]+)', open(book).read()).group(1))
+
+
+def zoom():
+    """Buttons only: the size panel, for a picture and for text."""
+    a = marked("zoom", False)
+    a.shot("whole")
+    yield a
+    near(square(a), (500, 300, 40), 9)
+    a.key(CENTRE, "panel")
+    for _ in range(3):
+        a.key(CENTRE, "zoom-in")
+    a.key(CENTRE, "panel-closed", hold=0.8)
+    near(square(a), (621, 98, 80), 9)  # Twice as large, around the middle.
+    a.key(PGDN, "page-key-moves-on")
+    assert (a.epdd.panel == 0).mean() < 0.5, "went to the next picture"
+    for _ in range(6):
+        a.inp.key(PGDN)
+        a.settle()
+        if (a.epdd.panel == 0).mean() > 0.9:
+            break
+    else:
+        raise AssertionError("never came to the next picture")
+    a.epdd.settle(1.5, 30)
+    a.key(PGUP, "back")
+    a.epdd.settle(2.5, 30)
+    near(square(a), (500, 300, 40), 9)  # Whole again.
+    a.cleanup()
+
+    d = tempfile.mkdtemp(prefix="c69-book-")
+    subprocess.check_call([sys.executable, HERE + "/books.py", d])
+    a = App("zoom", args=[d + "/Alice.epub"])
+    a.n = 20
+    yield a
+    a.key(CENTRE, "book-panel")
+    a.key(CENTRE, "larger")
+    a.key(CENTRE, "larger-again")
+    a.key(PGDN, "to-size")
+    a.key(PGDN, "to-smaller")
+    a.key(CENTRE, "smaller")
+    a.key(PGDN, "to-contents")
+    a.key(CENTRE, "contents")
+    a.key(CENTRE, "contents-closed", hold=0.8)
+    a.inp.chord()
+    a.wait(lambda: a.p.poll() is not None, 15)
+    assert font_size(d + "/Alice.sdr/metadata.epub.lua") == 24
+    a.cleanup()
+
+    a = App("zoom", args=[d + "/Sample.pdf"])
+    a.n = 40
+    yield a
+    a.key(CENTRE, "pdf-panel")
+    for _ in range(3):
+        a.key(CENTRE, "zoom-in")
+    a.key(CENTRE, "pdf-zoomed", hold=0.8)
+    a.key(PGDN, "pdf-moves-on")
+    a.key(CENTRE, "pdf-panel")
+    for _ in range(4):
+        a.key(PGDN, "to-fit-width")
+    a.key(CENTRE, "fit-width")
+    a.key(CENTRE, "closed", hold=0.8)
+    a.key(PGDN, "strip")
+
+
+def pinch():
+    """Two fingers on pictures, books and PDFs: quick, slow, and with the thumb resting."""
+    a = marked("pinch", True)
+    yield a
+    near(square(a), (500, 300, 40), 9)
+    out = dict(a=((460, 300), (420, 300)), b=((540, 300), (580, 300)))
+    a.do("spread", lambda: a.inp.fingers(**out))
+    near(square(a), (500, 300, 80), 9)
+    a.do("spread-slowly", lambda: a.inp.fingers(**out, seconds=1.8))
+    near(square(a), (500, 300, 160), 9)
+    a.do("drag", lambda: a.inp.fingers(((400, 500), (300, 600)), None, seconds=1.3))
+    near(square(a), (400, 400, 160), 9)
+    a.do("swipe", lambda: a.inp.fingers(((300, 500), (400, 500)), None, seconds=0.3))
+    near(square(a), (500, 400, 160), 9)
+    a.do("pinch-to-whole", lambda: a.inp.fingers(((200, 400), (330, 400)), ((600, 400), (400, 400))))
+    near(square(a), (500, 300, 40), 9)
+    a.do("thumb-rests", lambda: a.inp.fingers(((400, 300), (400, 300)), ((500, 300), (600, 300))))
+    assert 76 <= square(a)[2] <= 86, square(a)
+    a.do("thumb-rests-long", lambda: a.inp.fingers(((400, 500), (400, 500)), ((600, 500), (500, 500)), rest=0.9))
+    near(square(a), (500, 300, 40), 9)
+    a.key(CENTRE, "panel")
+    a.do("tap-zoom-in", lambda: a.inp.tap(100, 850))
+    a.do("tap-outside", lambda: a.inp.tap(380, 200))
+    a.do("swipe-to-edge", lambda: a.inp.fingers(((600, 500), (100, 500)), None, seconds=0.3))
+    a.inp.fingers(((600, 500), (100, 500)), None, seconds=0.3)
+    a.settle(1.5)
+    assert (a.epdd.panel == 0).mean() > 0.9, "a swipe at the edge did not go on"
+    a.cleanup()
+
+    d = tempfile.mkdtemp(prefix="c69-book-")
+    subprocess.check_call([sys.executable, HERE + "/books.py", d])
+    a = App("pinch", touch=True, args=[d + "/Alice.epub"])
+    a.n = 20
+    yield a
+    a.do("text-spread", lambda: a.inp.fingers(((330, 500), (280, 450)), ((430, 600), (480, 650)), seconds=1.5))
+    a.inp.chord()
+    a.wait(lambda: a.p.poll() is not None, 15)
+    assert font_size(d + "/Alice.sdr/metadata.epub.lua") > 30
+    a.cleanup()
+
+    a = App("pinch", touch=True, args=[d + "/Sample.pdf"])
+    a.n = 40
+    a.shot("pdf")
+    yield a
+    a.do("pdf-spread", lambda: a.inp.fingers(((200, 200), (100, 150)), ((400, 200), (500, 250))))
+    a.do("pdf-tap-on", lambda: a.inp.tap(700, 600))
+    a.do("pdf-pinch", lambda: a.inp.fingers(((100, 500), (300, 500)), ((650, 500), (420, 500))))
+
+
+ALL = [buttons, reading, stop, pdf, images, leaf, power, touch, zoom, pinch]
 
 
 def run(f):
     t, a = time.monotonic(), None
     try:
         g = f()
-        a = next(g)
-        for _ in g:
+        for a in g:
             pass
         log = open(a.root + "/log").read()
         assert "stack traceback" not in log, "Lua error, see log"

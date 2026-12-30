@@ -28,7 +28,7 @@ if ! mkbootimg --help >/dev/null 2>&1; then
     echo 'generate_gki_certificate = None' > "$T/py/gki/generate_gki_certificate.py"
     export PYTHONPATH="$T/py"
 fi
-mkbootimg --header_version 2 --pagesize 4096 --base 0 --kernel_offset 0x8000 \
+mkbootimg --header_version 2 --board c69-linux --pagesize 4096 --base 0 --kernel_offset 0x8000 \
     --ramdisk_offset 0x01000000 --tags_offset 0x100 --dtb_offset 0x01f00000 \
     --kernel "$T/shim.gz" --ramdisk "$T/empty" --dtb "$STOCK" --output "$OUT"
 [ -z "${KEEP_SHIM:-}" ] || cp "$T/shim.bin" "$KEEP_SHIM"

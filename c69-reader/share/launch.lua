@@ -13,6 +13,8 @@ package.preload["device"] = function()
 end
 package.preload["docsettings"] = function() return require("c69/docsettings") end
 
+require("c69/zoom").setup()
+
 -- Given a file rather than a folder. (A folder can be opened, but not read.)
 local file = arg[1] and io.open(arg[1], "rb")
 if file then

@@ -25,7 +25,7 @@
 #define ADDR 0x08
 #define BUS_NODE "4a88000"
 #define RESET_LINE 71
-#define RAW_W 1448 /* the sensor lies on its side */
+#define RAW_W 1448
 #define RAW_H 1072
 #define TAP_SECONDS 25
 
@@ -246,7 +246,7 @@ static int tap_events(double *u, double *v)
 	return -1;
 }
 
-/* The same from the controller's registers, turned as touch.dtsi does. */
+/* The same from the controller's registers. */
 static int tap_poll(double *u, double *v)
 {
 	long long end = now_ms() + TAP_SECONDS * 1000;
@@ -262,8 +262,8 @@ static int tap_poll(double *u, double *v)
 			int rx = (b[3] & 15) << 8 | b[4];
 			int ry = (b[5] & 15) << 8 | b[6];
 
-			*u = 1 - (double)ry / (RAW_H - 1);
-			*v = (double)rx / (RAW_W - 1);
+			*u = (double)rx / (RAW_W - 1);
+			*v = (double)ry / (RAW_H - 1);
 			seen = 1;
 		} else if (seen) {
 			return 0;

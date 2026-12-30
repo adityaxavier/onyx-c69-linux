@@ -218,3 +218,28 @@ class Inputs:
         self.ev(2, (3, 0x2f, 0), (3, 0x39, 1), (3, 0x35, x), (3, 0x36, y), (1, 330, 1))
         time.sleep(0.06)
         self.ev(2, (3, 0x39, -1), (1, 330, 0))
+
+    def fingers(self, a, b, seconds=0.5, steps=12, rest=0):
+        """Two fingers, each from one point to another; b None: only one finger.
+        The first lands first, the second lifts last, as fingers do."""
+        paths = [p for p in (a, b) if p]
+        at = lambda p, k: [round(u + (v - u) * k / steps) for u, v in zip(*p)]
+        def put(k, down=False):
+            evs = []
+            for n, p in enumerate(paths):
+                x, y = at(p, k)
+                evs += [(3, 0x2f, n)] + ([(3, 0x39, 10 + n)] if down else []) + [(3, 0x35, x), (3, 0x36, y)]
+                if down:
+                    self.ev(2, *evs, *([(1, 330, 1)] if n == 0 else []))
+                    evs = []
+                    time.sleep(0.02)
+            if evs:
+                self.ev(2, *evs)
+        put(0, True)
+        time.sleep(rest)
+        for k in range(1, steps + 1):
+            time.sleep(seconds / steps)
+            put(k)
+        for n in range(len(paths)):
+            self.ev(2, (3, 0x2f, n), (3, 0x39, -1), *([(1, 330, 0)] if n == len(paths) - 1 else []))
+            time.sleep(0.02)

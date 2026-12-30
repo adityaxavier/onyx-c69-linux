@@ -1,0 +1,105 @@
+#!/bin/sh
+# Chooses what the reader starts: Linux, kept in Android's recovery partition,
+# or Android. The bootloader starts recovery while the "misc" partition says so.
+#   c69-boot status             what is set up
+#   c69-boot install < IMAGE    put this start-up image in the recovery partition
+#                               (first use saves Android's recovery on the card)
+#   c69-boot android            restart into Android
+#   c69-boot linux              start Linux from now on, until `android`
+#   c69-boot restore            put Android's recovery back
+# Writes only to recovery_a and to the 32-byte command at the start of misc.
+SAVED=/root/android-recovery.img
+MAX=$((96 * 1024 * 1024))
+die() { echo "STOPPED: $1" >&2; exit 1; }
+
+part() {
+    for u in /sys/block/mmcblk0/mmcblk0p*/uevent; do
+        grep -qx "PARTNAME=$1" "$u" 2>/dev/null || continue
+        u=${u%/uevent}; echo "/dev/${u##*/}"; return
+    done
+    return 1
+}
+text() { dd if="$1" bs=1 skip="$2" count="$3" 2>/dev/null | tr -d '\0'; }
+num() { od -An -t u4 -j "$2" -N 4 "$1" | tr -d ' '; }
+ours() { [ "$(text "$1" 0 8)" = 'ANDROID!' ] && [ "$(text "$1" 48 16)" = c69-linux ]; }
+sum() { sha256sum | cut -d' ' -f1; }
+
+# write PARTITION < data : the built-in storage is writable only meanwhile.
+write() {
+    trap 'blockdev --setro "$1"; blockdev --setro /dev/mmcblk0' EXIT
+    trap 'exit 1' INT TERM HUP
+    blockdev --setrw /dev/mmcblk0; blockdev --setrw "$1"
+    dd of="$1" bs="${2:-1M}" conv=notrunc,fsync 2>/dev/null; rc=$?
+    blockdev --flushbufs "$1"
+    blockdev --setro "$1"; blockdev --setro /dev/mmcblk0
+    trap - EXIT INT TERM HUP
+    return $rc
+}
+
+REC=$(part recovery_a) && MISC=$(part misc) || die "the recovery or misc partition was not found."
+[ "$(cat "/sys/class/block/${REC##*/}/size")" = $((MAX / 512)) ] || die "the recovery partition has an unexpected size."
+now=$(text "$MISC" 0 32)
+
+set_linux() {
+    ours "$REC" || die "Linux is not in the recovery partition."
+    case $now in
+        boot-recovery) return 0 ;;
+        '') ;;
+        *) die "Android left a note for its recovery ($now)." ;;
+    esac
+    { printf boot-recovery; dd if=/dev/zero bs=19 count=1 2>/dev/null; } | write "$MISC" 32
+}
+set_android() {
+    case $now in
+        '') return 0 ;;
+        boot-recovery|boot-fastboot) dd if=/dev/zero bs=32 count=1 2>/dev/null | write "$MISC" 32 ;;
+        *) die "Android left a note for its recovery ($now)." ;;
+    esac
+}
+# put FILE : writes a whole image to recovery_a and reads it back.
+put() {
+    n=$(stat -c %s "$1"); want=$(sum < "$1")
+    write "$REC" < "$1" || die "writing failed. Do not restart; run this again."
+    echo 3 > /proc/sys/vm/drop_caches
+    [ "$(head -c "$n" "$REC" | sum)" = "$want" ] || die "the partition does not hold what was written. Do not restart; run this again."
+}
+
+case ${1:-status} in
+status)
+    if ours "$REC"; then echo "Recovery partition: Linux"; else echo "Recovery partition: Android's recovery"; fi
+    if [ "$now" = boot-recovery ]; then echo "Next start: recovery partition"; else echo "Next start: Android"; fi
+    [ -s $SAVED ] && echo "Android's recovery is saved in $SAVED"
+    ours "$REC" ;;
+available) ours "$REC" ;;
+install)
+    [ -t 0 ] && die "send the image to this command: c69-boot install < c69-card-boot.img"
+    grep -q ' / ext4 ' /proc/mounts || die "install Linux on the SD card first; the backup goes there."
+    t=/root/.c69-boot.new; cat > $t || die "the image did not arrive."
+    ours $t || { rm -f $t; die "this is not a C69 Linux start-up image."; }
+    pg=$(num $t 36); size=$pg
+    for o in 8 16 24 1632 1648; do size=$((size + ($(num $t $o) + pg - 1) / pg * pg)); done
+    [ "$(stat -c %s $t)" = "$size" ] && [ "$size" -le $MAX ] || { rm -f $t; die "the image is incomplete. Send it again."; }
+    if ! ours "$REC"; then
+        echo "Saving Android's recovery on the SD card."
+        [ "$(text "$REC" 0 8)" = 'ANDROID!' ] || die "the recovery partition holds something unknown."
+        cat "$REC" > $SAVED.part && sync && echo 3 > /proc/sys/vm/drop_caches
+        [ "$(sum < $SAVED.part)" = "$(sum < "$REC")" ] || die "the backup is not identical. Nothing was changed."
+        mv $SAVED.part $SAVED; sync
+    fi
+    echo "Writing Linux to the recovery partition."
+    put $t; rm -f $t
+    set_linux || die "Linux is in place, but the start setting could not be written."
+    echo "DONE. The reader now starts Linux. \`c69-boot android\` goes back to Android." ;;
+linux) set_linux && echo "The reader starts Linux from now on." ;;
+android)
+    set_android || die "the start setting could not be written."
+    echo "Restarting into Android."
+    reboot ;;
+restore)
+    [ "$(stat -c %s $SAVED 2>/dev/null)" = $MAX ] && [ "$(text $SAVED 0 8)" = 'ANDROID!' ] || die "no saved Android recovery on this card."
+    set_android || die "the start setting could not be written."
+    put $SAVED
+    echo "DONE. Android's recovery is back and the reader starts Android." ;;
+starting) set_android ;;   # until the system is up, a failed start leads to Android
+*) sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 1 ;;
+esac

@@ -88,6 +88,38 @@ def main(build):
             in log(), log()
         print("ok   SD card")
 
+        # Android: only offered while c69-boot says it can be, and a failure
+        # leaves a working screen.
+        s.press("power")
+        page = lambda: s.pixels()[56 * W:]  # without the clock
+        plain = page()
+        s.press("centre", hold=.8)
+        tool, ran = s.root + "/usr/local/sbin/c69-boot", s.dir + "/ran"
+        os.makedirs(os.path.dirname(tool))
+
+        def boot(available, android):
+            with open(tool, "w") as f:
+                f.write(f'#!/bin/sh\necho "$1" >> {ran}\n'
+                        f'[ "$1" = available ] && exit {available}\n'
+                        f'exit {android}\n')
+            os.chmod(tool, 0o755)
+        boot(1, 0)
+        s.press("power")
+        assert page() == plain
+        s.press("centre", hold=.8)
+        boot(0, 1)
+        s.press("power")
+        offered = page()
+        assert offered != plain
+        s.tap(200, 160 + 3 * 78 + 39)
+        assert "android" not in open(ran).read()
+        s.press("next", "centre")
+        s.until(lambda: "android" in open(ran).read())
+        time.sleep(7)       # the message has gone again
+        assert page() == offered and s.dash.poll() is None
+        s.press("centre", hold=.8)
+        print("ok   offers Android when it can, survives a failure")
+
         # Power off needs two steps and says so on the panel first.
         s.press("power", "next", "centre")
         assert "poweroff" not in log()

@@ -124,13 +124,13 @@ static void add(const char *path, const char *node, int fake)
 		return;
 	snprintf(d.node, sizeof(d.node), "%.31s", node);
 	if (fake) {
-		/* A pipe of struct input_event, for tests. Same axis range as
-		 * the stock Android touch driver. */
+		/* A pipe of struct input_event, for tests. Same axis ranges
+		 * as the C69HD. */
 		d.touch = 1;
 		d.x_code = ABS_MT_POSITION_X;
 		d.y_code = ABS_MT_POSITION_Y;
-		d.xmax = 1072;
-		d.ymax = 1448;
+		d.xmax = 1447;
+		d.ymax = 1071;
 	} else if (!probe(&d)) {
 		close(d.fd);
 		return;

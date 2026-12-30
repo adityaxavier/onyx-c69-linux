@@ -1,11 +1,11 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
--- Drives all of KOReader with the three keys under the screen, for as long as
--- the touch panel has no driver.
+-- Drives all of KOReader with the three keys under the screen, with or without
+-- a touch panel.
 --
 --                 in a book            everywhere else
 --   page keys     turn the page        move to the previous / next item
 --     held        keep turning         previous / next page of the list
---   centre        top menu             select
+--   centre        size panel (zoom.lua) select
 --     held        font & layout panel  back    (a picture: close it)
 --   both page     close the book       menu
 local Event = require("ui/event")
@@ -25,7 +25,7 @@ local ACTIONS = {
     },
     [KEY_BACK] = {
         tap = { "Press", {} }, hold = { "Back", {} },
-        reader_tap = { "Menu", {} }, reader_hold = { "AA", {} },
+        reader_hold = { "AA", {} },
     },
 }
 
@@ -71,6 +71,11 @@ local function patchFocusManager()
     function FocusManager:onFocusPrevious() return step(self, -1) end
 end
 
+require("c69/wrap")("ui/widget/focusmanager", function(FocusManager)
+    -- Mark the item the keys are on from the start, also when there is touch.
+    FocusManager.FOCUS_ONLY_ON_NT = 0
+end)
+
 function Buttons:attach(input)
     local down = {}
     local UIManager
@@ -78,6 +83,13 @@ function Buttons:attach(input)
 
     local function topWidget()
         return UIManager:getTopmostVisibleWidget() or {}
+    end
+
+    local function showPanel()
+        local ui = topWidget()
+        if ui.name == "ReaderUI" and ui.document then
+            UIManager:nextTick(function() require("c69/zoom").showPanel(ui) end)
+        end
     end
 
     local function handle(this, ev)
@@ -137,7 +149,8 @@ function Buttons:attach(input)
             down[ev.code] = nil
             if state.used then return end
             UIManager:unschedule(state.on_hold)
-            return press(state.reader and a.reader_tap or a.tap)
+            if state.reader then return showPanel() end
+            return press(a.tap)
         end
     end
 

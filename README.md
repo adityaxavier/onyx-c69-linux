@@ -29,7 +29,7 @@ Standalone **mainline Linux `v6.19.14`** + **Alpine Linux `3.25.1` `aarch64`** r
 
 | Folder | Contents | State |
 | --- | --- | --- |
-| [c69-linux/](c69-linux) | `c69_check.py` (read-only hardware comparison), and scripts that build images for `fastboot boot`, which run from memory only | `test-image` has booted on a second C69HD. `live-image` has run there too: Wi-Fi, SSH, touch and drawing a page work, but drawing does not work on every start yet. `sd-card` builds a complete system for the SD card (Alpine, dashboard, reader, browser); not yet run on a C69 |
+| [c69-linux/](c69-linux) | `c69_check.py` (read-only hardware comparison), and scripts that build images for `fastboot boot`, which run from memory only | `test-image` has booted on a second C69HD. `live-image` has run there too: Wi-Fi, SSH, touch and drawing a page work, but in a test only about 3 in 10 display wake-ups drew anything. `sd-card` builds a complete system for the SD card (Alpine, dashboard, reader, browser); Alpine and SSH have run from the card on a C69, while starting without buttons (`c69-boot`) and adb have only been tested in an emulator. `waveform` finds and decodes the e-ink waveform in stock Android; no waveform data is included |
 | [c69-ui/](c69-ui) | E-ink display service and dashboard | Simulator only, not yet run on a C69 |
 | [c69-reader/](c69-reader) | KOReader on the C69 | Simulator only, not yet run on a C69 |
 

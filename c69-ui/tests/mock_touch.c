@@ -22,9 +22,9 @@
 
 #define REAL(ret, name, ...) ((ret(*)(__VA_ARGS__))dlsym(RTLD_NEXT, #name))
 static int bus = -1, evfd = -1, chip = -1, line = -1, reset_done, tap, step;
-/* Corners in the order asked, as the raw sensor sees them. */
-static const int raw[4][2] = { { 40, 1040 }, { 50, 30 }, { 1400, 20 },
-			       { 1410, 1030 } };
+/* Corners in the order asked, as measured on a C69HD. */
+static const int raw[4][2] = { { 130, 53 }, { 1317, 64 }, { 1303, 1017 },
+			       { 101, 1017 } };
 
 static int mode(char c) { return strchr(getenv("MOCK_TOUCH"), c) != NULL; }
 static void at(int i, int *x, int *y)
@@ -125,9 +125,9 @@ int ioctl(int fd, unsigned long rq, ...)
 		if (nr == 0x20 + EV_ABS)
 			((unsigned long *)a)[0] |= 3UL << ABS_MT_POSITION_X;
 		else if (nr == 0x40 + ABS_MT_POSITION_X)
-			((struct input_absinfo *)a)->maximum = 1071;
-		else if (nr == 0x40 + ABS_MT_POSITION_Y)
 			((struct input_absinfo *)a)->maximum = 1447;
+		else if (nr == 0x40 + ABS_MT_POSITION_Y)
+			((struct input_absinfo *)a)->maximum = 1071;
 		return 0;
 	}
 	return errno = ENOTTY, -1;
@@ -141,13 +141,13 @@ ssize_t read(int fd, void *b, size_t n)
 		return REAL(ssize_t, read, int, void *, size_t)(fd, b, n);
 	if (tap >= 4 || step == 5)
 		return step = 0, -1;
-	at(tap, &x, &y); /* then as the kernel turns it */
+	at(tap, &x, &y);
 	memset(e, 0, sizeof(*e));
 	e->type = EV_ABS;
 	switch (step++) {
 	case 0: e->code = ABS_MT_TRACKING_ID; e->value = tap; break;
-	case 1: e->code = ABS_MT_POSITION_X; e->value = 1071 - y; break;
-	case 2: e->code = ABS_MT_POSITION_Y; e->value = x; break;
+	case 1: e->code = ABS_MT_POSITION_X; e->value = x; break;
+	case 2: e->code = ABS_MT_POSITION_Y; e->value = y; break;
 	case 3: e->type = EV_SYN; break;
 	case 4: e->code = ABS_MT_TRACKING_ID; e->value = -1; tap++; break;
 	}

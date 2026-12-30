@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
 /*
- * Touch for the C69. On a C69HD the driver finds the controller and reports
- * touches; whether they match the picture is still being checked. Append to
- * dts/qcs2290-onyx-c69.dts and build with touch.fragment.
+ * Touch for the C69. Measured on a C69HD with c69-touch-test: the driver binds
+ * and touches arrive. Append to dts/qcs2290-onyx-c69.dts and build with
+ * touch.fragment.
  *
  * Address, GPIOs, pull-ups, supply voltage and sensor size come from the stock
  * device tree overlay (focaltech@08 in fragments 39, 48 and 49; 49 overrides
- * the 1072x1448 of 48 with 1448x1072, because the sensor lies on its side like
- * the panel). The axis flags follow from the panel scan order and from the
- * recovery port, whose touch works with the same 270 degree turn. The result
- * is 1072x1448 upright.
+ * the 1072x1448 of 48 with 1448x1072). With the buttons at the bottom, which is
+ * how the picture is upright, x runs left to right over 1448 and y top to
+ * bottom over 1072, so there are no axis flags. The two ranges do not have the
+ * panel's proportions: scale each axis by its own range.
  *
  * The reset line, gpio71, is left out on purpose: it is active low and held
  * high from boot, the controller already answers when Linux starts, and the
@@ -42,8 +42,6 @@
 		vcc-supply = <&touch_vcc>;
 		touchscreen-size-x = <1448>;
 		touchscreen-size-y = <1072>;
-		touchscreen-inverted-y;
-		touchscreen-swapped-x-y;
 		pinctrl-0 = <&touch_int_default>;
 		pinctrl-names = "default";
 	};

@@ -22,10 +22,12 @@ Page up and page down move, the centre button opens, holding it goes back, and
 power opens the power menu. On the keyboard, holding a page button moves up or
 down a row. Touch works too once the kernel has a driver for it: include
 `kernel/touch.dtsi` in the device tree and merge `kernel/touch.fragment`. The
-values come from the stock firmware's device tree. On a C69HD touches arrive;
-whether they match the picture is still being checked.
+values come from the stock firmware's device tree and from taps on a C69HD.
 `c69-touch-test` checks touch over SSH and needs no working screen.
 Bluetooth keyboards and page turners work like the buttons.
+
+If `/usr/local/sbin/c69-boot available` succeeds, which means that Linux sits in
+the recovery partition, the power menu also offers to start Android.
 
 ## Files
 

@@ -74,7 +74,9 @@ int sys_run(const char *const argv[])
 	pid_t pid;
 	int st;
 
-	if (sys_simulated()) {
+	/* Tests can put a program of their own in place of a full path. */
+	if (sys_simulated() &&
+	    (argv[0][0] != '/' || access(sys_path(argv[0]), X_OK))) {
 		printf("run:");
 		for (int i = 0; argv[i]; i++)
 			printf(" %s", argv[i]);
@@ -82,7 +84,7 @@ int sys_run(const char *const argv[])
 		fflush(stdout);
 		return 0;
 	}
-	if (posix_spawnp(&pid, argv[0], NULL, NULL, (char *const *)argv,
+	if (posix_spawnp(&pid, argv[0][0] == '/' ? sys_path(argv[0]) : argv[0], NULL, NULL, (char *const *)argv,
 			 environ))
 		return -1;
 	while (waitpid(pid, &st, 0) < 0)

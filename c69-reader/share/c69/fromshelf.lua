@@ -3,16 +3,9 @@
 -- from. So leaving the file ends the reader instead of showing KOReader's own
 -- list, and the page keys go on to the next picture in the folder. Only
 -- wrapped when a file was given: started without one, KOReader is as always.
-local M = {}
+local wrap = require("c69/wrap")
 
-local function wrap(module, change)
-    package.preload[module] = function()
-        local path = assert(package.searchpath(module, package.path))
-        local class = assert(loadfile(path))(module)
-        change(class)
-        return class
-    end
-end
+local M = {}
 
 local pictures = {}
 for ext in ("png jpg jpeg jfif gif webp tif tiff bmp svg"):gmatch("%S+") do pictures[ext] = true end

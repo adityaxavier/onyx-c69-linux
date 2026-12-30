@@ -1,9 +1,9 @@
 #!/bin/bash
 # Builds the start-up image: bash build-boot.sh WORKDIR -> WORKDIR/c69-card-boot.img
 # and WORKDIR/modules (Bluetooth), which build-card.sh puts on the card.
-# Needs what ../../test-image/build.sh and ../../live-image/build.sh need, both run once.
+# Run ../test-image/build.sh and ../live-image/build.sh with the same WORKDIR first.
 set -euo pipefail
-HERE=$(cd "$(dirname "$0")/.." && pwd); L=$HERE/../live-image; UI=$HERE/../../c69-ui/kernel
+HERE=$(cd "$(dirname "$0")" && pwd); L=$HERE/../live-image; UI=$HERE/../../c69-ui/kernel
 W=$(cd "${1:?usage: build-boot.sh WORKDIR}" && pwd); R=$W/boot-root
 rm -rf "${W:?}/boot-root" "${W:?}/boot-debs" "${W:?}/modules"; mkdir -p "$W/boot-debs"; cp -r "$HERE/boot" "$R"
 mkdir -p "$R"/{dev,sbin,lib/aarch64-linux-gnu}
