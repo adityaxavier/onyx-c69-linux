@@ -1,0 +1,12 @@
+#!/bin/sh
+# Accepts one SSH public key over the USB cable, once per boot.
+say() { printf 'Content-Type: text/plain\r\n\r\n%s\n' "$1"; exit 0; }
+A=/root/.ssh/authorized_keys
+[ "$REQUEST_METHOD" = POST ] || say "Send a public key with POST."
+[ "${CONTENT_LENGTH:-0}" -gt 0 ] && [ "$CONTENT_LENGTH" -le 2000 ] || say "That is not a public key."
+key=$(head -c "$CONTENT_LENGTH" | head -n 1 | grep -Eo '^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp[0-9]+) [A-Za-z0-9+/=]+')
+[ -n "$key" ] || say "That is not a public key."
+mkdir /run/key-taken 2>/dev/null || say "A key was already added. Restart the reader to use another one."
+(umask 077; echo "$key" > $A)
+PATH=/bin:/sbin stay 120 >/dev/null
+say "Key added. Now run: ssh -i c69_key root@172.16.42.1"

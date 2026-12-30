@@ -1,0 +1,83 @@
+#!/bin/busybox sh
+# First-boot check for the Boox C69HD. Runs entirely from RAM.
+# Collects a report, serves it over USB at http://172.16.42.1/ and then
+# reboots back into the installed system after 10 minutes.
+B=/bin/busybox
+$B mkdir -p /proc /sys /dev /tmp /www /mnt
+$B mount -t proc proc /proc
+$B mount -t sysfs sysfs /sys
+$B mount -t devtmpfs devtmpfs /dev
+$B --install -s /bin
+export PATH=/bin
+
+# Reboot whatever else happens below.
+LIMIT=600
+( sleep $LIMIT; reboot -f ) &
+
+# Wait for the eMMC, then mark the disk and every partition read-only.
+n=0
+while [ ! -b /dev/mmcblk0 ] && [ $n -lt 20 ]; do sleep 0.5; n=$((n + 1)); done
+sleep 1
+for d in /dev/mmcblk*; do [ -b "$d" ] && blockdev --setro "$d"; done
+ro_bad=0
+for d in /dev/mmcblk*; do
+    [ -b "$d" ] && [ "$(blockdev --getro "$d")" != 1 ] && ro_bad=$((ro_bad + 1))
+done
+
+val() { cat "$1" 2>/dev/null || echo "not found"; }
+
+# The factory VCOM file, read without replaying the ext4 journal.
+vcom_file="not found"
+for p in /sys/class/block/mmcblk0p*; do
+    if grep -q '^PARTNAME=onyxconfig$' "$p/uevent" 2>/dev/null; then
+        if mount -t ext4 -o ro,noload "/dev/${p##*/}" /mnt 2>/dev/null; then
+            vcom_file="$(val /mnt/com.android.vcom)"
+            umount /mnt
+        fi
+    fi
+done
+
+report() {
+    echo "C69HD memory-only test, kernel $(uname -r), up $(cut -d' ' -f1 /proc/uptime) s"
+    echo
+    echo "Model:               $(tr -d '\0' < /proc/device-tree/model)"
+    echo "Processors online:   $(val /sys/devices/system/cpu/online)"
+    echo "Memory:              $(grep MemTotal /proc/meminfo | tr -s ' ')"
+    echo "eMMC sectors:        $(val /sys/block/mmcblk0/size)   (repo's unit: 30670848)"
+    echo "Partitions:          $(ls -d /sys/class/block/mmcblk0p* 2>/dev/null | wc -l)   (repo's unit: 77)"
+    echo "Still writable:      $ro_bad   (should be 0)"
+    echo "VCOM, factory file:  $vcom_file"
+    echo "E-ink power chip:    $(val /dev/tps6518x)"
+    echo "Display link:        $(val /sys/class/drm/card0-DSI-1/status) $(val /sys/class/drm/card0-DSI-1/modes)"
+    for s in online status voltage_now temp; do
+        echo "Charger $s: $(val /sys/class/power_supply/onyx-c69-charger/$s)"
+    done
+    echo "Buttons and input:"
+    grep '^N:' /proc/bus/input/devices
+    echo
+    echo "Partition table:"
+    for p in /sys/class/block/mmcblk0p*; do
+        [ -e "$p/uevent" ] && echo "$(val "$p/start") $(val "$p/size") $(sed -n 's/^PARTNAME=//p' "$p/uevent")"
+    done | sort -n
+    echo
+    echo "Kernel log:"
+    dmesg
+}
+
+report > /www/index.txt
+printf 'I:index.txt\n.txt:text/plain\n' > /etc/httpd.conf
+httpd -h /www -c /etc/httpd.conf
+
+n=0
+while [ ! -d /sys/class/net/usb0 ] && [ $n -lt 40 ]; do sleep 0.5; n=$((n + 1)); done
+ip link set lo up
+ip addr add 172.16.42.1/24 dev usb0
+ip link set usb0 up
+touch /tmp/leases
+udhcpd -f /etc/udhcpd.conf >/dev/null 2>&1 &
+
+echo "c69-test: report ready"
+while :; do
+    sleep 20
+    report > /www/new && mv /www/new /www/index.txt
+done

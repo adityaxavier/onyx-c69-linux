@@ -1,0 +1,4 @@
+Linux on the C69HD, running from the SD card.
+  Books:      /mnt/sd/Books
+  Wi-Fi log:  /run/c69-wifi.log
+  reboot      goes back to Android

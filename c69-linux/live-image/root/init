@@ -1,0 +1,49 @@
+#!/bin/busybox sh
+# Memory-only Linux for the Boox C69HD: report page, SSH, Wi-Fi, e-ink drawing.
+# All built-in and SD card storage is marked read-only before anything is read.
+B=/bin/busybox
+$B mkdir -p /proc /sys /dev /tmp /run /mnt/modem /mnt/cfg /var/run /root/.ssh
+$B mount -t proc proc /proc
+$B mount -t sysfs sysfs /sys
+$B mount -t devtmpfs devtmpfs /dev
+$B --install -s /bin
+export PATH=/bin:/sbin HOME=/root
+mkdir -p /dev/pts /dev/disk/by-partlabel
+mount -t devpts devpts /dev/pts
+chmod 700 /root /root/.ssh
+hostname c69
+
+# Reboot into the installed system when the time is up. /run/deadline holds an
+# uptime in seconds and is moved by the key upload and the `stay` command.
+echo 600 > /run/deadline
+( while :; do
+    sleep 5
+    [ "$(cut -d. -f1 /proc/uptime)" -ge "$(cat /run/deadline)" ] && reboot -f
+done ) &
+
+n=0
+while [ ! -b /dev/mmcblk0 ] && [ $n -lt 20 ]; do sleep 0.5; n=$((n + 1)); done
+sleep 1
+for d in /dev/mmcblk*; do [ -b "$d" ] && blockdev --setro "$d"; done
+
+# USB first, so there is a page to look at whatever happens with Wi-Fi.
+ip link set lo up
+n=0
+while [ ! -d /sys/class/net/usb0 ] && [ $n -lt 40 ]; do sleep 0.5; n=$((n + 1)); done
+ip addr add 172.16.42.1/24 dev usb0
+ip link set usb0 up
+touch /run/leases
+udhcpd -f /etc/udhcpd.conf >/dev/null 2>&1 &
+c69-report > /www/index.txt
+httpd -p 172.16.42.1:80 -h /www -c /etc/httpd.conf
+# Keys only (-s); host keys are made in memory on first use (-R).
+mkdir -p /etc/dropbear
+dropbear -s -R -p 22 -P /run/dropbear.pid 2>/run/dropbear.log
+
+c69-modem > /run/modem.log 2>&1 &
+
+echo "c69-live: ready"
+while :; do
+    sleep 10
+    c69-report > /run/report && cp /run/report /www/new && mv /www/new /www/index.txt
+done

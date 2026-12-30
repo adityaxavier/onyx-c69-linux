@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * Touch for the C69. Measured on a C69HD with c69-touch-test: the driver binds
+ * and touches arrive. Append to dts/qcs2290-onyx-c69.dts and build with
+ * touch.fragment.
+ *
+ * Address, GPIOs, pull-ups, supply voltage and sensor size come from the stock
+ * device tree overlay (focaltech@08 in fragments 39, 48 and 49; 49 overrides
+ * the 1072x1448 of 48 with 1448x1072). With the buttons at the bottom, which is
+ * how the picture is upright, x runs left to right over 1448 and y top to
+ * bottom over 1072, so there are no axis flags. The two ranges do not have the
+ * panel's proportions: scale each axis by its own range.
+ *
+ * The reset line, gpio71, is left out on purpose: it is active low and held
+ * high from boot, the controller already answers when Linux starts, and the
+ * stock tree allows it 480 ms to come up after a reset while this driver
+ * waits only 300. For the same reason its power is never switched off.
+ * Stock also feeds it from a 3.1 V supply behind PMIC gpio9, which is shared
+ * with USB and which nothing in the mainline tree changes.
+ */
+/ {
+	touch_vcc: regulator-touch-vcc {
+		compatible = "regulator-fixed";
+		regulator-name = "touch-vcc";
+		regulator-min-microvolt = <3100000>;
+		regulator-max-microvolt = <3100000>;
+		gpio = <&tlmm 41 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-boot-on;
+		regulator-always-on;
+		pinctrl-0 = <&touch_vcc_default>;
+		pinctrl-names = "default";
+	};
+};
+
+&i2c2 {
+	touchscreen@8 {
+		/* Chip id 0x54xx (0x5422 on a C69HD): no entry of its own, same 5-finger layout. */
+		compatible = "focaltech,ft5452";
+		reg = <0x08>;
+		interrupts-extended = <&tlmm 80 IRQ_TYPE_EDGE_FALLING>;
+		vcc-supply = <&touch_vcc>;
+		touchscreen-size-x = <1448>;
+		touchscreen-size-y = <1072>;
+		pinctrl-0 = <&touch_int_default>;
+		pinctrl-names = "default";
+	};
+};
+
+&tlmm {
+	touch_vcc_default: touch-vcc-default-state {
+		pins = "gpio41";
+		function = "gpio";
+		drive-strength = <4>;
+		bias-pull-up;
+	};
+
+	touch_int_default: touch-int-default-state {
+		pins = "gpio80";
+		function = "gpio";
+		drive-strength = <4>;
+		bias-pull-up;
+	};
+};

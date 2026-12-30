@@ -1,0 +1,58 @@
+#!/bin/sh
+# The USB cable: a network (the reader is 172.16.42.1 and gives the computer an
+# address) and adb. adb lets in only computers whose key c69-adb-key has added.
+# If adb cannot start, the network still does.
+G=/sys/kernel/config/usb_gadget/c69 F=/dev/usb-ffs/adb A=/usr/lib/adbd
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root
+
+udc() { for u in /sys/class/udc/*; do [ -e "$u" ] && echo "${u##*/}" && return; done; return 1; }
+while ! U=$(udc); do sleep 1; done
+
+network() {
+    n=0
+    while [ ! -d /sys/class/net/usb0 ]; do sleep 0.5; n=$((n + 1)); [ $n -lt 40 ] || return 1; done
+    ip addr add 172.16.42.1/24 dev usb0 2>/dev/null
+    ip link set usb0 up
+    touch /run/udhcpd-usb0.leases
+    killall -q udhcpd; udhcpd /etc/udhcpd-usb0.conf
+}
+
+# The start-up kernel has a network-only device in place already.
+mountpoint -q /sys/kernel/config || mount -t configfs configfs /sys/kernel/config
+if ! mkdir -p $G; then network; exit; fi
+echo 0x1d6b > $G/idVendor; echo 0x0104 > $G/idProduct; echo 0x0200 > $G/bcdUSB
+echo 0xef > $G/bDeviceClass; echo 2 > $G/bDeviceSubClass; echo 1 > $G/bDeviceProtocol
+mkdir -p $G/strings/0x409 $G/configs/c.1/strings/0x409 $G/functions/ecm.usb0
+echo Linux > $G/strings/0x409/manufacturer
+echo "C69 Linux" > $G/strings/0x409/product
+echo c69linux > $G/strings/0x409/serialnumber
+echo "Network and adb" > $G/configs/c.1/strings/0x409/configuration
+[ -e $G/configs/c.1/ecm.usb0 ] || ln -s $G/functions/ecm.usb0 $G/configs/c.1/
+
+off() {
+    [ -e /sys/bus/gadget/drivers/g_ether/gadget.0 ] && echo gadget.0 > /sys/bus/gadget/drivers/g_ether/unbind
+    [ -z "$(cat $G/UDC)" ] || echo "" > $G/UDC
+}
+
+# The cable's device can only be on while adbd runs, so both restart together.
+fails=0
+if [ -x $A/adbd ] && mkdir -p $G/functions/ffs.adb $F && { mountpoint -q $F || mount -t functionfs adb $F; }; then
+    ln -sfn $G/functions/ffs.adb $G/configs/c.1/ffs.adb
+    while [ $fails -lt 5 ]; do
+        t=$(cut -d. -f1 /proc/uptime)
+        ( cd /root; SHELL=/bin/sh exec $A/ld-linux-aarch64.so.1 --library-path $A $A/adbd > /run/c69-adbd.log 2>&1 ) &
+        pid=$!
+        n=0
+        while [ ! -e $F/ep1 ] && [ $n -lt 20 ]; do sleep 0.5; n=$((n + 1)); done
+        off
+        if [ -e $F/ep1 ] && echo "$U" > $G/UDC; then network; wait $pid; else kill $pid; fi
+        # Only quick failures count.
+        [ $(($(cut -d. -f1 /proc/uptime) - t)) -gt 60 ] && fails=0
+        fails=$((fails + 1)); sleep 1
+    done
+    echo "adb does not start, the network goes on without it"
+    rm -f $G/configs/c.1/ffs.adb
+fi
+off
+echo "$U" > $G/UDC || echo gadget.0 > /sys/bus/gadget/drivers/g_ether/bind
+network

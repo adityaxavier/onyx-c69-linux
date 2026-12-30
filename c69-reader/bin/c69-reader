@@ -1,0 +1,86 @@
+#!/bin/sh
+# Ebook reader for the C69: KOReader drawing through c69-epdd.
+# Usage: c69-reader [book or folder]
+#        c69-reader --index    update the covers for the dashboard's Shelf
+# Settings are read from /etc/c69-reader.conf (shell syntax), see README.md.
+
+[ -r /etc/c69-reader.conf ] && . /etc/c69-reader.conf
+
+# Services are started with no HOME, or with /.
+case "$HOME" in ""|/) HOME=/root ;; esac
+
+share="${C69_READER_SHARE:-/usr/local/share/c69-reader}"
+koreader="${KOREADER_DIR:-/usr/lib/koreader}"
+export C69_BOOKS="${C69_BOOKS:-$HOME/Books}"
+export HOME C69_EPD_SOCK C69_TOUCH C69_SUSPEND_CMD KO_HOME
+[ -n "$C69_EPD_SOCK" ] || unset C69_EPD_SOCK
+[ -n "$KO_HOME" ] || unset KO_HOME
+export KO_MULTIUSER=1 LC_ALL="${LC_ALL:-en_US.UTF-8}"
+
+if [ ! -x "$koreader/luajit" ]; then
+    echo "c69-reader: no KOReader in $koreader (run install.sh of c69-reader)" >&2
+    exit 127
+fi
+mkdir -p "$C69_BOOKS" "${KO_HOME:-$HOME/.config}"
+
+if [ "$1" = --index ]; then
+    cd "$koreader" || exit 1
+    export C69_SHELF C69_SHELF_DIRS
+    [ -n "$C69_SHELF" ] || unset C69_SHELF
+    [ -n "$C69_SHELF_DIRS" ] || unset C69_SHELF_DIRS
+    # Above 128 it was a crash or a signal. A crash is worth another go, which
+    # skips the file that caused it; after TERM the dashboard wants quiet.
+    pid=
+    trap 'kill -TERM $pid 2>/dev/null; exit 0' TERM INT HUP
+    tries=0
+    while :; do
+        ./luajit "$share/index.lua" &
+        pid=$!
+        wait $pid
+        status=$?
+        tries=$((tries + 1))
+        [ $status -gt 128 ] && [ $tries -lt 20 ] || exit $status
+    done
+fi
+
+# KOReader runs from its own directory, so make the argument absolute.
+if [ $# -gt 0 ]; then
+    if [ ! -e "$1" ]; then
+        echo "c69-reader: $1: not found" >&2
+        exit 1
+    fi
+    set -- "$(realpath "$1")"
+fi
+
+cd "$koreader" || exit 1
+# Pass a request to stop on to KOReader, which then saves and exits. Should it
+# hang, it must not stay behind under the dashboard.
+pid= stopping=
+stop() {
+    stopping=1
+    [ -n "$pid" ] || exit 0
+    kill -TERM "$pid" 2>/dev/null
+    (sleep 5; kill -KILL "$pid") >/dev/null 2>&1 &
+    killer=$!
+}
+trap stop TERM INT HUP
+
+while :; do
+    ./luajit "$share/launch.lua" "$@" &
+    pid=$!
+    [ -z "$stopping" ] || kill -TERM "$pid" 2>/dev/null
+    wait "$pid"
+    status=$?
+    # A signal ends wait early: go on until KOReader is really gone.
+    while kill -0 "$pid" 2>/dev/null; do
+        wait "$pid"
+        status=$?
+    done
+    if [ -n "$stopping" ]; then
+        kill "$killer" 2>/dev/null
+        exit 0
+    fi
+    # 85 is KOReader's request to be restarted.
+    [ $status -eq 85 ] || exit $status
+    set --
+done

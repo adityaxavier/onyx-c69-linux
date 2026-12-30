@@ -1,0 +1,13 @@
+#!/bin/sh
+# c69-adb-key < ~/.android/adbkey.pub : lets that computer use adb.
+[ -t 0 ] && { sed -n '2s/^# //p' "$0"; exit 1; }
+K=/adb_keys; key=$(cat)
+case $key in
+    *"
+"*|"") echo "STOPPED: send one adbkey.pub file."; exit 1 ;;
+esac
+b=${key%% *}
+if [ ${#b} != 700 ] || printf %s "$b" | grep -q '[^A-Za-z0-9+/=]'; then echo "STOPPED: this is not an adb public key (adbkey.pub)."; exit 1; fi
+touch $K; chmod 600 $K
+grep -qxF "$key" $K || printf '%s\n' "$key" >> $K
+echo "This computer may use adb now. If adb says unauthorized, unplug the cable and plug it in again."

@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+description="Once Linux is up, makes the next start Linux again"
+
+depend() {
+	need localmount
+	after c69-hw dropbear c69-epdd
+}
+
+start() {
+	/usr/local/sbin/c69-boot available || return 0
+	ebegin "Keeping Linux as the system to start"
+	/usr/local/sbin/c69-boot linux > /dev/null
+	eend $?
+}

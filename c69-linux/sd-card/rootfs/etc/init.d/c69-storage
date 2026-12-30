@@ -1,0 +1,21 @@
+#!/sbin/openrc-run
+description="Keeps the built-in storage read-only and makes the books partition once"
+
+depend() {
+	need sysfs devfs
+	before localmount
+	after hwdrivers modules
+}
+
+start() {
+	local d
+	for d in /dev/mmcblk0*; do
+		[ -b "$d" ] && blockdev --setro "$d"
+	done
+	if [ ! -b /dev/mmcblk1p2 ]; then
+		ebegin "Preparing the rest of the SD card (first start only)"
+		/usr/local/sbin/c69-card-setup > /run/c69-card-setup.log 2>&1
+		eend $?
+	fi
+	return 0
+}

@@ -1,0 +1,4 @@
+#!/bin/sh
+# stay [MINUTES] : push back the automatic restart (default 60 minutes).
+echo $(( $(cut -d. -f1 /proc/uptime) + ${1:-60} * 60 )) > /run/deadline
+echo "Restarting in ${1:-60} minutes."

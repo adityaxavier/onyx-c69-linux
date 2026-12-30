@@ -1,0 +1,8 @@
+#!/bin/sh
+# Tries several ways of starting the e-ink screen and records readings.
+stay 30 >/dev/null
+echo "----- copy from here -----"
+c69-screentest
+echo "--- kernel messages"
+dmesg | grep -iE 'dsi|mxo|tps65|dpu|mdss|c69' | grep -v 'Command line' | tail -n 40
+echo "----- copy to here -----"

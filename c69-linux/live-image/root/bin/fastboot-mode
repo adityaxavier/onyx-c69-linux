@@ -1,0 +1,5 @@
+#!/bin/sh
+# Restarts into the bootloader's fastboot mode, without the buttons.
+echo "Restarting into fastboot. The screen will not change."
+sleep 1
+rb_bl

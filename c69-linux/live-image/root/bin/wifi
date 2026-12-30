@@ -1,0 +1,33 @@
+#!/bin/sh
+# wifi NETWORK-NAME : asks for the password and connects. Kept in memory only.
+[ -n "$1" ] || { echo 'usage: wifi "network name"'; exit 1; }
+[ -d /sys/class/net/wlan0 ] || { echo "The Wi-Fi chip is not ready. See http://172.16.42.1/"; exit 1; }
+printf 'Password (not shown): '; read -rs pass; echo
+n=${#pass}
+[ "$n" -ge 8 ] && [ "$n" -le 63 ] || { echo "A Wi-Fi password has 8 to 63 characters."; exit 1; }
+umask 077
+{
+    echo "ctrl_interface=/run/wpa"
+    echo "network={"
+    printf ' ssid=%s\n' "$(printf %s "$1" | od -An -v -tx1 | tr -d ' \n')"
+    echo " scan_ssid=1"
+    echo " key_mgmt=WPA-PSK WPA-PSK-SHA256 SAE"
+    echo " ieee80211w=1"
+    printf ' psk="%s"\n' "$pass"
+    echo "}"
+} > /run/wpa.conf
+[ -f /run/wpa.pid ] && { kill "$(cat /run/wpa.pid)"; sleep 1; }
+[ -f /run/dhcp.pid ] && kill "$(cat /run/dhcp.pid)"
+rm -f /run/wpa.log
+wpa_supplicant -B -i wlan0 -D nl80211 -c /run/wpa.conf -P /run/wpa.pid -f /run/wpa.log || exit 1
+n=0
+while [ $n -lt 30 ]; do
+    [ "$(wpa_cli -p /run/wpa -i wlan0 status | sed -n 's/^wpa_state=//p')" = COMPLETED ] && break
+    [ "$(grep -c WRONG_KEY /run/wpa.log)" -ge 1 ] && { echo "The network refused the password."; exit 1; }
+    sleep 1; n=$((n + 1))
+done
+[ $n -lt 30 ] || { echo "Could not join. Last messages:"; grep -E 'WRONG_KEY|DISCONNECTED|FAIL|not found' /run/wpa.log | tail -n 5; exit 1; }
+udhcpc -q -n -i wlan0 -s /etc/udhcpc.sh >/dev/null 2>&1 || { echo "Joined, but got no address."; exit 1; }
+udhcpc -b -i wlan0 -s /etc/udhcpc.sh -p /run/dhcp.pid >/dev/null 2>&1
+ip -4 addr show wlan0 | sed -n 's/.*inet \([0-9.]*\).*/Connected. This reader is \1/p'
+iw dev wlan0 link | grep -E 'freq|signal|bitrate'
